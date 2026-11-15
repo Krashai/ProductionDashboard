@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import {
+  coolingSuppressedAlarmMetricIds,
   deriveCoolingOperationalState,
   deriveDeviceGroupStatuses,
   deriveDeviceStatus,
+  isCoolingShutdown,
   type DeviceStatus,
 } from '@/lib/device-status';
-import type { DeviceDefinition, DeviceGroupDefinition } from '@/lib/areas';
+import { AREAS, type DeviceDefinition, type DeviceGroupDefinition } from '@/lib/areas';
 import type { Metric } from '@/lib/types';
 
 function metric(overrides: Partial<Metric>): Metric {
@@ -17,6 +19,7 @@ function metric(overrides: Partial<Metric>): Metric {
     decimals: 0,
     history: [],
     alarm: false,
+    hasTag: true,
     ...overrides,
   };
 }
@@ -199,5 +202,84 @@ describe('deriveCoolingOperationalState', () => {
 
   test('wszystkie pompy stoją → shutdown', () => {
     expect(deriveCoolingOperationalState([pump(false), pump(false)])).toBe('shutdown');
+  });
+});
+
+// Reguła "chłodnia wyłączona" wymaga DOWODU, że pompy stoją: każdy bit PRACA
+// pomp obiegowych musi mieć przypisany tag (`hasTag`), a żaden nie może
+// pracować. Backend wysyła metrykę bez tagu jako `value: null, online: false`,
+// a mapper robi z tego 0 — bez `hasTag` niepodłączone pompy wyglądałyby jak
+// wyłączone i wyciszały alarmy temp/ciśnienia (zob. `isCoolingShutdown`).
+describe('isCoolingShutdown — wymóg tagów PRACA pomp (hasTag)', () => {
+  const chlodnia1 = AREAS.find((a) => a.id === 'chlodnia-1')!;
+  const chlodnia3 = AREAS.find((a) => a.id === 'chlodnia-3')!;
+  const PUMPS_1 = 5;
+
+  /** Metryki PRACA pomp obiegowych danej chłodni; domyślnie stoją i mają tag. */
+  function pumpPraca(areaId: string, count: number, patch: (index: number) => Partial<Metric> = () => ({})): Metric[] {
+    return Array.from({ length: count }, (_, index) =>
+      metric({ id: `${areaId}-pompa-${index + 1}-praca`, value: 0, hasTag: true, ...patch(index) })
+    );
+  }
+
+  test('wszystkie pompy stoją i każdy PRACA ma tag → chłodnia wyłączona', () => {
+    expect(isCoolingShutdown(chlodnia1, pumpPraca('chlodnia-1', PUMPS_1))).toBe(true);
+  });
+
+  test('wszystkie pompy stoją, ale JEDEN PRACA nie ma tagu → nie wyłączona (nieznana pompa mogła pracować)', () => {
+    const metrics = pumpPraca('chlodnia-1', PUMPS_1, (i) => (i === 3 ? { hasTag: false } : {}));
+    expect(isCoolingShutdown(chlodnia1, metrics)).toBe(false);
+  });
+
+  test('metryka PRACA jednej pompy nieobecna w danych → nie wyłączona', () => {
+    const metrics = pumpPraca('chlodnia-1', PUMPS_1).filter((m) => m.id !== 'chlodnia-1-pompa-2-praca');
+    expect(isCoolingShutdown(chlodnia1, metrics)).toBe(false);
+  });
+
+  test('żadna pompa nie ma tagu (wartości 0 z mappera) → nie wyłączona', () => {
+    const metrics = pumpPraca('chlodnia-1', PUMPS_1, () => ({ hasTag: false }));
+    expect(isCoolingShutdown(chlodnia1, metrics)).toBe(false);
+  });
+
+  test('brak jakichkolwiek metryk pomp w danych → nie wyłączona', () => {
+    expect(isCoolingShutdown(chlodnia1, [])).toBe(false);
+  });
+
+  test('jedna pompa pracuje, reszta z tagami stoi → nie wyłączona (praca częściowa)', () => {
+    const metrics = pumpPraca('chlodnia-1', PUMPS_1, (i) => (i === 0 ? { value: 1 } : {}));
+    expect(isCoolingShutdown(chlodnia1, metrics)).toBe(false);
+  });
+
+  test('tag PRACA niepodłączonych urządzeń spoza grupy pomp (sprężarki) nie wpływa na wynik', () => {
+    const metrics = [
+      ...pumpPraca('chlodnia-1', PUMPS_1),
+      metric({ id: 'chlodnia-1-v101-praca', value: 0, hasTag: false }),
+    ];
+    expect(isCoolingShutdown(chlodnia1, metrics)).toBe(true);
+  });
+
+  test('Chłodnia 3 (jedna pompa): stoi z tagiem → wyłączona, bez tagu → nie', () => {
+    expect(isCoolingShutdown(chlodnia3, pumpPraca('chlodnia-3', 1))).toBe(true);
+    expect(isCoolingShutdown(chlodnia3, pumpPraca('chlodnia-3', 1, () => ({ hasTag: false })))).toBe(false);
+  });
+
+  test('obszar inny niż chłodnia nigdy nie jest "wyłączony"', () => {
+    const compressor = AREAS.find((a) => a.type === 'compressor')!;
+    expect(isCoolingShutdown(compressor, [])).toBe(false);
+  });
+});
+
+describe('coolingSuppressedAlarmMetricIds — wymóg tagów PRACA pomp (hasTag)', () => {
+  const chlodnia1 = AREAS.find((a) => a.id === 'chlodnia-1')!;
+  const stoppedPumps = (hasTag: boolean): Metric[] =>
+    Array.from({ length: 5 }, (_, i) => metric({ id: `chlodnia-1-pompa-${i + 1}-praca`, value: 0, hasTag }));
+
+  test('chłodnia wyłączona z tagami: wycisza temperaturę i ciśnienie, NIE poziom', () => {
+    const ids = coolingSuppressedAlarmMetricIds(chlodnia1, stoppedPumps(true));
+    expect([...ids].sort()).toEqual(['chlodnia-1-pressure', 'chlodnia-1-temp']);
+  });
+
+  test('pompy bez tagów: nic nie jest wyciszane', () => {
+    expect(coolingSuppressedAlarmMetricIds(chlodnia1, stoppedPumps(false)).size).toBe(0);
   });
 });

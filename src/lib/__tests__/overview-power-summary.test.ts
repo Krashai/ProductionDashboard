@@ -11,6 +11,7 @@ function metric(overrides: Partial<Metric>): Metric {
     decimals: 0,
     history: [],
     alarm: false,
+    hasTag: true,
     ...overrides,
   };
 }

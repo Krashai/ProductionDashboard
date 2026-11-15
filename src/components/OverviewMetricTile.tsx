@@ -7,7 +7,9 @@ import { FIT_CLASSES, fitTileStyle } from '@/lib/overview-fit';
 import {
   overviewAccentBarClasses,
   overviewAccentGlowShadow,
-  overviewCardStateClasses,
+  overviewCardClassesForState,
+  overviewTileTextClasses,
+  resolveOverviewTileState,
 } from '@/lib/overview-card-state';
 
 interface OverviewMetricTileProps {
@@ -18,6 +20,12 @@ interface OverviewMetricTileProps {
   /** Decyzja #16: pulsuje tylko ten konkretny kafel. */
   alarm?: boolean;
   offline?: boolean;
+  /** Kafel "nieaktywny" (ekran główny: temperatura/ciśnienie wyłączonej
+   * chłodni) — przygaszony i bez alarmu, ale z prawdziwą wartością (w
+   * odróżnieniu od `offline`, które pokazuje "—"). Wygasza `alarm`; `offline`
+   * ma pierwszeństwo przed `inactive` (reguły: `resolveOverviewTileState`).
+   * Domyślnie false — pozostałe ekrany bez zmian. */
+  inactive?: boolean;
   /** 'lg' — czcionka wartości/etykiety o jeden stopień większa niż domyślna
    * (ekran szczegółowy Chłodni 1/2/3, sierpień 2026: karta dostaje 1/3
    * wysokości ekranu zamiast ciasnego rzędu overview, więc większy tekst
@@ -137,6 +145,7 @@ export function OverviewMetricTile({
   decimals = 1,
   alarm = false,
   offline = false,
+  inactive = false,
   size = 'default',
   align = 'between',
   testId,
@@ -145,6 +154,8 @@ export function OverviewMetricTile({
   fitChars,
 }: OverviewMetricTileProps) {
   const fit = fitChars !== undefined;
+  const state = resolveOverviewTileState(alarm, offline, inactive);
+  const textClasses = overviewTileTextClasses(state);
 
   return (
     <div
@@ -162,13 +173,13 @@ export function OverviewMetricTile({
         // `OverviewTankTile` w tym samym rzędzie Chłodni).
         'relative min-w-0 overflow-hidden flex flex-col transition-all duration-500',
         RADIUS_SIZE_CLASSES[size],
-        overviewCardStateClasses(alarm, offline),
-        overviewAccentGlowShadow(alarm),
+        overviewCardClassesForState(state),
+        overviewAccentGlowShadow(state.alarm),
         fit && FIT_CLASSES.root,
         className
       )}
     >
-      <span aria-hidden="true" className={overviewAccentBarClasses(alarm)} />
+      <span aria-hidden="true" className={overviewAccentBarClasses(state.alarm)} />
       <div
         className={cn(
           'flex-1 min-h-0 flex flex-col min-w-0',
@@ -180,7 +191,8 @@ export function OverviewMetricTile({
         <div className={cn('flex items-baseline gap-1 flex-wrap', fit && FIT_CLASSES.valueRow)}>
           <span
             className={cn(
-              'font-black font-mono tracking-tighter tabular-nums leading-none text-slate-900',
+              'font-black font-mono tracking-tighter tabular-nums leading-none',
+              textClasses.value,
               VALUE_SIZE_CLASSES[size],
               fit && FIT_CLASSES.value
             )}
@@ -201,7 +213,8 @@ export function OverviewMetricTile({
             // jedyne jednostki na ekranach były bar/cm, przypadkiem małymi.
             <span
               className={cn(
-                'font-bold text-slate-500',
+                'font-bold',
+                textClasses.unit,
                 UNIT_SIZE_CLASSES[size],
                 fit && FIT_CLASSES.unit
               )}
@@ -213,7 +226,8 @@ export function OverviewMetricTile({
         {children}
         <span
           className={cn(
-            'mt-1 xl:mt-1.5 2xl:mt-2 font-black uppercase tracking-wide text-slate-500 truncate',
+            'mt-1 xl:mt-1.5 2xl:mt-2 font-black uppercase tracking-wide truncate',
+            textClasses.label,
             LABEL_SIZE_CLASSES[size]
           )}
         >

@@ -5,6 +5,7 @@ import {
   overviewAccentBarClasses,
   overviewAccentGlowShadow,
   overviewCardStateClasses,
+  resolveOverviewTileState,
 } from '@/lib/overview-card-state';
 
 describe('overviewCardStateClasses', () => {
@@ -35,6 +36,47 @@ describe('overviewCardStateClasses', () => {
     expect(classes).toMatch(/animate-alarm-flash/);
     expect(classes).toMatch(/grayscale-\[0\.5\]/);
     expect(classes).toMatch(/opacity-75/);
+  });
+});
+
+describe('overviewCardStateClasses — stan nieaktywny (inactive)', () => {
+  test('inactive=true: wyszarzone tło bg-slate-50 zamiast bg-white, neutralny border, brak alarmu i offline', () => {
+    const classes = overviewCardStateClasses(false, false, true);
+    expect(classes).toMatch(/bg-slate-50/);
+    expect(classes).not.toMatch(/bg-white/);
+    expect(classes).toMatch(/border-slate-200/);
+    expect(classes).not.toMatch(/animate-alarm-flash/);
+    expect(classes).not.toMatch(/grayscale/);
+    expect(classes).not.toMatch(/opacity-/);
+  });
+
+  test('inactive=true wygasza alarm: ani rose border, ani miganie', () => {
+    const classes = overviewCardStateClasses(true, false, true);
+    expect(classes).not.toMatch(/rose/);
+    expect(classes).not.toMatch(/animate-alarm-flash/);
+    expect(classes).toMatch(/bg-slate-50/);
+  });
+
+  test('offline wygrywa z inactive: wygląd offline (grayscale), tło białe jak zwykle', () => {
+    const classes = overviewCardStateClasses(false, true, true);
+    expect(classes).toMatch(/grayscale-\[0\.5\]/);
+    expect(classes).toMatch(/bg-white/);
+    expect(classes).not.toMatch(/bg-slate-50/);
+  });
+});
+
+describe('resolveOverviewTileState', () => {
+  test('bez inactive przepisuje alarm i offline bez zmian', () => {
+    expect(resolveOverviewTileState(true, false, false)).toEqual({ alarm: true, offline: false, inactive: false });
+    expect(resolveOverviewTileState(false, true, false)).toEqual({ alarm: false, offline: true, inactive: false });
+  });
+
+  test('inactive wygasza alarm (kafel nieaktywny nigdy nie miga)', () => {
+    expect(resolveOverviewTileState(true, false, true)).toEqual({ alarm: false, offline: false, inactive: true });
+  });
+
+  test('offline unieważnia inactive — wygląd offline ma pierwszeństwo, alarm działa jak dotąd', () => {
+    expect(resolveOverviewTileState(true, true, true)).toEqual({ alarm: true, offline: true, inactive: false });
   });
 });
 

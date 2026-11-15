@@ -71,7 +71,7 @@ function generateMetric(
     const value = nextBoolValue(definition, previous?.value, random);
     const history = [...(previous?.history ?? []), value].slice(-historyLength);
     const alarm = AWARIA_ID_PATTERN.test(definition.id) && value === 1;
-    return { id: definition.id, label: definition.label, value, unit: definition.unit, decimals: definition.decimals, history, alarm };
+    return { id: definition.id, label: definition.label, value, unit: definition.unit, decimals: definition.decimals, history, alarm, hasTag: true };
   }
 
   const range = resolveRange(definition, area);
@@ -88,6 +88,8 @@ function generateMetric(
     decimals: definition.decimals,
     history,
     alarm,
+    // Mock nie symuluje niepodłączonych tagów — każda metryka ma tag.
+    hasTag: true,
   };
 }
 
