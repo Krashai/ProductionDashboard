@@ -61,7 +61,7 @@ const definition: AreaDefinition = {
 };
 
 function boolMetric(id: string, value: 0 | 1): Metric {
-  return { id, label: id, value, unit: '', decimals: 0, history: [], alarm: false };
+  return { id, label: id, value, unit: '', decimals: 0, history: [], alarm: false, hasTag: true };
 }
 
 function analogMetric(overrides: Partial<Metric>): Metric {
@@ -74,6 +74,7 @@ function analogMetric(overrides: Partial<Metric>): Metric {
     history: [6.8, 6.9, 7],
     alarm: false,
     online: true,
+    hasTag: true,
     ...overrides,
   };
 }

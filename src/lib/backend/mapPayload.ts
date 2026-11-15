@@ -114,6 +114,9 @@ function zeroedMetric(metricDef: MetricDefinition): Metric {
     history: [],
     alarm: false,
     online: false,
+    // Nigdy nie widzieliśmy tego obszaru — nie wiadomo, czy tag istnieje, więc
+    // zera z tego mappera nie mogą uchodzić za odczyt (patrz `Metric.hasTag`).
+    hasTag: false,
   };
 }
 
@@ -174,6 +177,15 @@ function mapArea(
     // Same "hold last known state" degrade as `value`/`alarm` above — a
     // missing/invalid reading must not flip a metric to look online.
     const online = backendMetric?.online ?? previousMetric?.online ?? false;
+    // Przy online'owym obszarze (WSZYSTKIE jego PLC odpowiadają) `online: false`
+    // metryki może znaczyć tylko brak tagu — backend wysyła taką metrykę jako
+    // `value: null, online: false`. Metryka nieobecna/wadliwa też nie dowodzi
+    // tagu (konserwatywnie false). Przy offline'owym obszarze `online` jest
+    // false dla KAŻDEJ metryki, więc nic nie mówi o tagu — trzymamy ostatnią
+    // znaną wartość, żeby utrata PLC nie zmieniała stanu "chłodnia wyłączona".
+    const hasTag = backendArea.online
+      ? backendMetric?.online === true
+      : (previousMetric?.hasTag ?? false);
     const history = [...(previousMetric?.history ?? []), value].slice(-ctx.historyLength);
 
     return {
@@ -186,6 +198,7 @@ function mapArea(
       alarm,
       alarmDescription,
       online,
+      hasTag,
     };
   });
 

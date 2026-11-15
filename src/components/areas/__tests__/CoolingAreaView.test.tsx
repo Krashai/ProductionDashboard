@@ -62,12 +62,13 @@ function metric(overrides: Partial<Metric>): Metric {
     decimals: 1,
     history: [4, 5, 5.5],
     alarm: false,
+    hasTag: true,
     ...overrides,
   };
 }
 
-function boolMetric(id: string, value: 0 | 1): Metric {
-  return { id, label: id, value, unit: '', decimals: 0, history: [], alarm: false };
+function boolMetric(id: string, value: 0 | 1, hasTag = true): Metric {
+  return { id, label: id, value, unit: '', decimals: 0, history: [], alarm: false, hasTag };
 }
 
 function baseMetrics(): Metric[] {
@@ -208,7 +209,7 @@ describe('CoolingAreaView', () => {
 
     test('Pompa 1 pokazuje wartość Hz, Pompa 2 (bez regulacji) nie', () => {
       const metrics = [...baseMetrics(), ...runningPumpMetrics()];
-      metrics.push({ id: 'chlodnia-1-pompa-1-hz', label: 'Pompa 1 — Częstotliwość', value: 42.5, unit: 'Hz', decimals: 1, history: [], alarm: false });
+      metrics.push({ id: 'chlodnia-1-pompa-1-hz', label: 'Pompa 1 — Częstotliwość', value: 42.5, unit: 'Hz', decimals: 1, history: [], alarm: false, hasTag: true });
       const withHz = snapshot({ metrics });
       const { container } = render(<CoolingAreaView area={withHz} definition={definitionWithDevices} />);
 
@@ -403,6 +404,54 @@ describe('CoolingAreaView', () => {
       const pressureCard = container.querySelector('[data-testid="metric-card-chlodnia-1-pressure"]');
       expect(tempCard).not.toHaveClass('animate-alarm-flash');
       expect(pressureCard).not.toHaveClass('animate-alarm-flash');
+    });
+
+    // Pompa bez tagu PRACA = backend `value: null` → mapper 0, `hasTag: false`.
+    // Nieznana pompa mogła pracować, więc to NIE dowód, że chłodnia stoi.
+    describe('pompy bez tagu PRACA (hasTag=false) — chłodnia nigdy nie jest "wyłączona"', () => {
+      function withAlarms(metrics: Metric[]): Metric[] {
+        return metrics.map((m) =>
+          m.id === 'chlodnia-1-temp' || m.id === 'chlodnia-1-pressure' ? { ...m, alarm: true } : m
+        );
+      }
+
+      test('jedna pompa bez tagu, reszta stoi: bez banera, alarmy temp/ciśnienia widoczne', () => {
+        const metrics = withAlarms(shutdownMetrics()).map((m) =>
+          m.id === 'chlodnia-1-pompa-2-praca' ? { ...m, hasTag: false } : m
+        );
+
+        const { container, queryByTestId } = render(
+          <CoolingAreaView area={snapshot({ metrics })} definition={definitionWithDevices} />
+        );
+
+        expect(queryByTestId('cooling-shutdown-banner')).not.toBeInTheDocument();
+        expect(container.querySelector('[data-testid="metric-card-chlodnia-1-temp"]')).toHaveClass('animate-alarm-flash');
+        expect(container.querySelector('[data-testid="metric-card-chlodnia-1-pressure"]')).toHaveClass(
+          'animate-alarm-flash'
+        );
+      });
+
+      test('żadna pompa nie ma tagu: bez banera, alarmy widoczne, karty nie przygaszone', () => {
+        const metrics = withAlarms(shutdownMetrics()).map((m) =>
+          m.id.includes('-pompa-') ? { ...m, hasTag: false } : m
+        );
+
+        const { container, queryByTestId } = render(
+          <CoolingAreaView area={snapshot({ metrics })} definition={definitionWithDevices} />
+        );
+
+        expect(queryByTestId('cooling-shutdown-banner')).not.toBeInTheDocument();
+        const temp = container.querySelector('[data-testid="metric-card-chlodnia-1-temp"]');
+        expect(temp).toHaveClass('animate-alarm-flash');
+        expect(temp?.className).not.toMatch(/opacity-60/);
+      });
+
+      test('brak metryk PRACA pomp w danych: bez banera', () => {
+        const { queryByTestId } = render(
+          <CoolingAreaView area={snapshot({ metrics: baseMetrics() })} definition={definitionWithDevices} />
+        );
+        expect(queryByTestId('cooling-shutdown-banner')).not.toBeInTheDocument();
+      });
     });
 
     test('NIE tłumi alarmu poziomu zbiornika (warunek dotyczy tylko temp/ciśnienia)', () => {

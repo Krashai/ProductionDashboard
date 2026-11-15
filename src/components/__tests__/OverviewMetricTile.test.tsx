@@ -87,6 +87,78 @@ describe('OverviewMetricTile', () => {
     expect(screen.queryByText('42')).not.toBeInTheDocument();
   });
 
+  // Stan "nieaktywny" (Chłodnia wyłączona, ekran główny): wartość NADAL widoczna
+  // (w odróżnieniu od offline, gdzie jest "—"), ale bez alarmu i przygaszona.
+  describe('inactive — nieaktywny kafel (chłodnia wyłączona)', () => {
+    test('domyślnie (brak propa) kafel nie jest nieaktywny', () => {
+      const { container } = render(<OverviewMetricTile label="X" value={17} decimals={0} />);
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.className).toMatch(/bg-white/);
+      expect(root.className).not.toMatch(/bg-slate-50/);
+      expect(screen.getByText('17').className).toMatch(/text-slate-900/);
+    });
+
+    test('inactive=true: przygaszone tło i teksty, ale prawdziwa wartość zostaje (nie "—")', () => {
+      const { container } = render(
+        <OverviewMetricTile label="Temperatura" value={17} unit="°C" decimals={0} inactive />
+      );
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.className).toMatch(/bg-slate-50/);
+      expect(root.className).not.toMatch(/bg-white/);
+      expect(root.className).not.toMatch(/grayscale/);
+      expect(screen.getByText('17')).toBeInTheDocument();
+      expect(screen.queryByText('—')).not.toBeInTheDocument();
+      // Wartość przygaszona do slate-500 (kontrast ~4.5:1 na bg-slate-50),
+      // nie slate-900 jak w aktywnym kaflu; slate-400 był za blady z dystansu.
+      expect(screen.getByText('17').className).toMatch(/text-slate-500/);
+      expect(screen.getByText('17').className).not.toMatch(/text-slate-900|text-slate-400/);
+      expect(screen.getByText('°C').className).toMatch(/text-slate-500/);
+      expect(screen.getByText('Temperatura').className).toMatch(/text-slate-500/);
+    });
+
+    test('inactive=true + alarm=true: żadnych klas alarmu (rose, miganie, poświata, pasek)', () => {
+      const { container } = render(<OverviewMetricTile label="X" value={1} decimals={0} alarm inactive />);
+      const root = container.firstElementChild as HTMLElement;
+      expect(root).not.toHaveClass('animate-alarm-flash');
+      expect(root.className).not.toMatch(/rose/);
+      expect(root.className).not.toMatch(/shadow-\[2px_0_20px/);
+      const accentBar = root.querySelector('[aria-hidden="true"]') as HTMLElement;
+      expect(accentBar.className).toMatch(/bg-transparent/);
+      expect(accentBar.className).not.toMatch(/bg-rose/);
+    });
+
+    test('trzy stany są wzajemnie rozróżnialne: alarm vs inactive vs offline', () => {
+      const alarm = render(<OverviewMetricTile label="X" value={42} decimals={0} alarm />);
+      const alarmRoot = alarm.container.firstElementChild as HTMLElement;
+      expect(alarmRoot).toHaveClass('animate-alarm-flash');
+      expect(alarmRoot.className).not.toMatch(/bg-slate-50|grayscale/);
+      alarm.unmount();
+
+      const inactive = render(<OverviewMetricTile label="X" value={42} decimals={0} inactive />);
+      const inactiveRoot = inactive.container.firstElementChild as HTMLElement;
+      expect(inactiveRoot.className).toMatch(/bg-slate-50/);
+      expect(inactiveRoot.className).not.toMatch(/grayscale|animate-alarm-flash/);
+      expect(screen.getByText('42')).toBeInTheDocument();
+      inactive.unmount();
+
+      const offline = render(<OverviewMetricTile label="X" value={42} decimals={0} offline />);
+      const offlineRoot = offline.container.firstElementChild as HTMLElement;
+      expect(offlineRoot.className).toMatch(/grayscale-\[0\.5\]/);
+      expect(offlineRoot.className).not.toMatch(/bg-slate-50|animate-alarm-flash/);
+      expect(screen.getByText('—')).toBeInTheDocument();
+    });
+
+    test('offline wygrywa z inactive: "—", szarość offline, bez przygaszonego tła', () => {
+      const { container } = render(<OverviewMetricTile label="X" value={42} decimals={0} offline inactive />);
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.className).toMatch(/grayscale-\[0\.5\]/);
+      expect(root.className).toMatch(/bg-white/);
+      expect(root.className).not.toMatch(/bg-slate-50/);
+      expect(screen.getByText('—')).toBeInTheDocument();
+      expect(screen.queryByText('42')).not.toBeInTheDocument();
+    });
+  });
+
   test('bez podanej jednostki nie renderuje pustego elementu jednostki', () => {
     render(<OverviewMetricTile label="X" value={1} decimals={0} />);
     expect(screen.queryByText('undefined')).not.toBeInTheDocument();

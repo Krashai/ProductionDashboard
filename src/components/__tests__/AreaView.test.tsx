@@ -21,6 +21,7 @@ function snapshotFor(areaId: string): AreaSnapshot {
       value: 10,
       history: [8, 9, 10],
       alarm: false,
+      hasTag: true,
     })),
   };
 }

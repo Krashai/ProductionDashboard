@@ -3,6 +3,7 @@ import { mapAreasPayload, markAllOffline } from '@/lib/backend/mapPayload';
 import type { InvalidMetricReport, MapAreasPayloadOptions } from '@/lib/backend/mapPayload';
 import type { BackendArea, BackendMetric, BackendStateUpdate } from '@/lib/backend/payload';
 import { AREAS } from '@/lib/areas';
+import { isCoolingShutdown } from '@/lib/device-status';
 import type { AreaSnapshot } from '@/lib/types';
 
 // Mapper jest czysty i sam nie czyta zegara — moment odbioru ramki dostaje od
@@ -94,6 +95,7 @@ describe('mapAreasPayload', () => {
           value: m.id === metricId ? 42 : 0,
           history: m.id === metricId ? [40, 41, 42] : [],
           alarm: false,
+          hasTag: true,
         })),
         lastSeenAt: '2025-01-01T00:00:00.000Z',
         isOnline: true,
@@ -180,6 +182,7 @@ describe('mapAreasPayload', () => {
         value: 7,
         history: [7],
         alarm: false,
+        hasTag: true,
       })),
       lastSeenAt: '2025-01-01T00:00:00.000Z',
       isOnline: true,
@@ -283,6 +286,7 @@ describe('mapAreasPayload — lastFreshAt (czas ostatniej świeżej ramki, zegar
         value: 5,
         history: [5],
         alarm: false,
+        hasTag: true,
         online: true,
       })),
       lastSeenAt: '2025-01-01T00:00:00.000Z',
@@ -362,6 +366,7 @@ describe('markAllOffline', () => {
             value: 10,
             history: [10],
             alarm: false,
+            hasTag: true,
           },
         ],
         lastSeenAt: '2025-01-01T00:00:00.000Z',
@@ -395,6 +400,7 @@ describe('markAllOffline', () => {
             value: 10,
             history: [9, 10],
             alarm: true,
+            hasTag: true,
             online: true,
           },
         ],
@@ -533,5 +539,140 @@ describe('mapAreasPayload — degradacja wadliwej metryki', () => {
       onInvalidMetric: (report) => reports.push(report),
     });
     expect(reports.map((r) => r.reason)).toEqual(['value: string']);
+  });
+});
+
+// `hasTag` = metryka ma przypisany tag w backendzie. Backend wysyła metrykę
+// BEZ tagu jako `value: null, online: false` — także gdy PLC obszaru działa —
+// a mapper robi z tego 0. Przy online'owym obszarze `online:false` oznacza
+// więc "brak tagu"; przy offline'owym `online` zerują się WSZYSTKIE metryki
+// (zerwany PLC), więc nic z nich nie wynika i `hasTag` zostaje z poprzedniej
+// ramki. Na tym opiera się reguła "chłodnia wyłączona" (`isCoolingShutdown`).
+describe('mapAreasPayload — hasTag (czy metryka ma przypisany tag)', () => {
+  const COOLING = AREAS.find((a) => a.id === 'chlodnia-1')!;
+  const PUMP_PRACA_IDS = COOLING.deviceGroups!.find((g) => g.id === 'pompy')!.devices.map((d) => d.metricIds.praca);
+  const WIRED_PUMP = PUMP_PRACA_IDS[0];
+  const UNWIRED_PUMP = PUMP_PRACA_IDS[1];
+
+  const wired = (): BackendMetric => makeMetric({ value: 0, online: true });
+  const unwired = (): BackendMetric => makeMetric({ value: null, online: false });
+  /** Metryka z ramki offline'owego obszaru — PLC zerwany, więc online=false. */
+  const dark = (): BackendMetric => makeMetric({ value: null, online: false });
+
+  /** Ramka chłodni 1: pompy stoją (PRACA=0), `unwiredIds` bez tagu. */
+  function coolingFrame(
+    areaOnline: boolean,
+    unwiredIds: string[] = [],
+    perMetric: Record<string, BackendMetric> = {}
+  ): BackendStateUpdate {
+    const metrics: Record<string, BackendMetric> = {};
+    for (const def of COOLING.metrics) {
+      if (unwiredIds.includes(def.id)) metrics[def.id] = unwired();
+      else metrics[def.id] = areaOnline ? wired() : dark();
+    }
+    return fullPayload({ 'chlodnia-1': { online: areaOnline, metrics: { ...metrics, ...perMetric } } });
+  }
+
+  function snapshotOf(areas: AreaSnapshot[], id = 'chlodnia-1'): AreaSnapshot {
+    return areas.find((a) => a.id === id)!;
+  }
+  const metricOf = (snapshot: AreaSnapshot, id: string) => snapshot.metrics.find((m) => m.id === id)!;
+
+  test('obszar online: hasTag = metric.online (tag jest → true, `value:null, online:false` → false)', () => {
+    const snapshot = snapshotOf(mapAt(coolingFrame(true, [UNWIRED_PUMP]), []));
+
+    expect(metricOf(snapshot, WIRED_PUMP).hasTag).toBe(true);
+    expect(metricOf(snapshot, UNWIRED_PUMP).hasTag).toBe(false);
+    expect(metricOf(snapshot, 'chlodnia-1-temp').hasTag).toBe(true);
+  });
+
+  test('obszar offline: hasTag zostaje z poprzedniej ramki, mimo że wszystkie metryki mają online:false', () => {
+    const online = mapAt(coolingFrame(true, [UNWIRED_PUMP]), []);
+
+    const offline = snapshotOf(mapAt(coolingFrame(false), online));
+
+    expect(offline.isOnline).toBe(false);
+    expect(metricOf(offline, WIRED_PUMP).hasTag).toBe(true);
+    expect(metricOf(offline, UNWIRED_PUMP).hasTag).toBe(false);
+  });
+
+  test('obszar offline bez poprzedniej ramki: hasTag = false (nie wiadomo, czy tag jest)', () => {
+    const snapshot = snapshotOf(mapAt(coolingFrame(false), []));
+
+    expect(snapshot.metrics.every((m) => m.hasTag === false)).toBe(true);
+  });
+
+  test('obszar nieobecny w payloadzie (carry-forward): hasTag zachowany z poprzednika; bez poprzednika false', () => {
+    const online = mapAt(coolingFrame(true, [UNWIRED_PUMP]), []);
+    const withoutArea = makePayload([]);
+
+    const carried = snapshotOf(mapAt(withoutArea, online));
+    const fresh = snapshotOf(mapAt(withoutArea, []));
+
+    expect(metricOf(carried, WIRED_PUMP).hasTag).toBe(true);
+    expect(metricOf(carried, UNWIRED_PUMP).hasTag).toBe(false);
+    expect(fresh.metrics.every((m) => m.hasTag === false)).toBe(true);
+  });
+
+  test('markAllOffline zachowuje hasTag (utrata całego WS nie "odpina" tagów)', () => {
+    const online = mapAt(coolingFrame(true, [UNWIRED_PUMP]), []);
+
+    const offline = snapshotOf(markAllOffline(online));
+
+    expect(metricOf(offline, WIRED_PUMP).hasTag).toBe(true);
+    expect(metricOf(offline, WIRED_PUMP).online).toBe(false);
+    expect(metricOf(offline, UNWIRED_PUMP).hasTag).toBe(false);
+  });
+
+  test('po powrocie PLC hasTag liczy się od nowa z online metryki (tag dopisany w adminie → true)', () => {
+    const before = mapAt(coolingFrame(true, [UNWIRED_PUMP]), []);
+    const outage = mapAt(coolingFrame(false), before);
+
+    const after = snapshotOf(mapAt(coolingFrame(true), outage));
+
+    expect(metricOf(after, UNWIRED_PUMP).hasTag).toBe(true);
+  });
+
+  test('wadliwa lub nieobecna metryka w online\'owym obszarze nie ma tagu (konserwatywnie)', () => {
+    const frame = coolingFrame(true, [], {});
+    delete (frame.areas[0].metrics as Record<string, unknown>)[WIRED_PUMP];
+    (frame.areas[0].metrics as Record<string, unknown>)[UNWIRED_PUMP] = { ...wired(), value: true };
+
+    const snapshot = snapshotOf(mapAt(frame, []));
+
+    expect(metricOf(snapshot, WIRED_PUMP).hasTag).toBe(false);
+    expect(metricOf(snapshot, UNWIRED_PUMP).hasTag).toBe(false);
+  });
+
+  describe('skutek dla reguły "chłodnia wyłączona" (isCoolingShutdown na zmapowanych danych)', () => {
+    test('wszystkie pompy podłączone i stoją → wyłączona; po utracie PLC (okno wstrzymania) nadal wyłączona', () => {
+      const online = mapAt(coolingFrame(true), []);
+      expect(isCoolingShutdown(COOLING, snapshotOf(online).metrics)).toBe(true);
+
+      const held = mapAt(coolingFrame(false), online);
+      expect(isCoolingShutdown(COOLING, snapshotOf(held).metrics)).toBe(true);
+      expect(isCoolingShutdown(COOLING, snapshotOf(markAllOffline(online)).metrics)).toBe(true);
+    });
+
+    test('jedna pompa bez tagu → nie wyłączona, także w trakcie utraty PLC', () => {
+      const online = mapAt(coolingFrame(true, [UNWIRED_PUMP]), []);
+      expect(isCoolingShutdown(COOLING, snapshotOf(online).metrics)).toBe(false);
+
+      const held = mapAt(coolingFrame(false), online);
+      expect(isCoolingShutdown(COOLING, snapshotOf(held).metrics)).toBe(false);
+    });
+
+    test('pierwsza ramka od razu offline (zera z mappera) NIE jest "chłodnią wyłączoną"', () => {
+      const firstFrameOffline = mapAt(coolingFrame(false), []);
+      expect(isCoolingShutdown(COOLING, snapshotOf(firstFrameOffline).metrics)).toBe(false);
+
+      const absent = mapAt(makePayload([]), []);
+      expect(isCoolingShutdown(COOLING, snapshotOf(absent).metrics)).toBe(false);
+    });
+
+    test('żadna pompa bez tagu (całe PRACA niepodłączone) → nie wyłączona', () => {
+      const online = mapAt(coolingFrame(true, PUMP_PRACA_IDS), []);
+      expect(isCoolingShutdown(COOLING, snapshotOf(online).metrics)).toBe(false);
+    });
   });
 });

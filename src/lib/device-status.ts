@@ -113,7 +113,8 @@ export type CoolingOperationalState = 'running' | 'shutdown';
  * obiegowe są wyłączone, chłodnia jest "wyłączona" — brak alarmów
  * temperatury/ciśnienia. Pusta lista pomp (grupa jeszcze nie skonfigurowana)
  * świadomie rozstrzyga się do `'running'` — nigdy nie oznaczaj chłodni jako
- * wyłączonej tylko dlatego, że nie znaleziono żadnej pompy.
+ * wyłączonej tylko dlatego, że nie znaleziono żadnej pompy. Funkcja widzi tylko
+ * `running`; to, czy bity PRACA w ogóle mają tagi, sprawdza `isCoolingShutdown`.
  */
 export function deriveCoolingOperationalState(pumpDevices: DeviceStatus[]): CoolingOperationalState {
   if (pumpDevices.length === 0) return 'running';
@@ -121,19 +122,32 @@ export function deriveCoolingOperationalState(pumpDevices: DeviceStatus[]): Cool
 }
 
 /**
- * Czy dana chłodnia jest "wyłączona" (żadna pompa obiegowa nie pracuje) —
- * jedyne, autorytatywne miejsce liczące ten warunek z surowych `metrics`.
- * Wcześniej `CoolingAreaView.tsx` liczył to lokalnie, a `AlarmBar.tsx` w
- * ogóle o tym nie wiedział — efekt: karta chłodni poprawnie ukrywała alarm
- * temperatury/ciśnienia dla wyłączonej chłodni, ale globalny pasek alarmów u
- * dołu ekranu (widoczny niezależnie od tego, który obszar akurat pokazuje
- * karuzela) nadal pulsował chipem dla tej samej metryki — sprzeczny sygnał
- * dla operatora. Jedna funkcja, dwóch konsumentów, zero duplikacji logiki.
+ * Czy dana chłodnia jest "wyłączona" — jedyne, autorytatywne miejsce liczące
+ * ten warunek z surowych `metrics`. Wcześniej `CoolingAreaView.tsx` liczył to
+ * lokalnie, a `AlarmBar.tsx` w ogóle o tym nie wiedział — efekt: karta chłodni
+ * poprawnie ukrywała alarm temperatury/ciśnienia dla wyłączonej chłodni, ale
+ * globalny pasek alarmów u dołu ekranu (widoczny niezależnie od tego, który
+ * obszar akurat pokazuje karuzela) nadal pulsował chipem dla tej samej
+ * metryki — sprzeczny sygnał dla operatora. Jedna funkcja, trzech
+ * konsumentów (ekran główny, karta chłodni, pasek alarmów), zero duplikacji.
+ *
+ * Wyłączona = KAŻDY bit PRACA pomp obiegowych ma tag (`Metric.hasTag`) ORAZ
+ * żadna pompa nie pracuje. Pompa bez tagu (backend: `value: null`, mapper: 0)
+ * wygląda jak stojąca, ale to brak wiedzy, nie dowód — mogła pracować — więc
+ * gdy choć jeden PRACA nie ma tagu (albo metryki w ogóle brak w danych),
+ * warunek NIE zachodzi: żadnej etykiety, żadnego wyciszania alarmów.
+ * Celowo ostrożnie: lepiej pokazać alarm przy chłodni, która faktycznie stoi,
+ * niż ukryć go przy takiej, która pracuje.
  */
 export function isCoolingShutdown(definition: AreaDefinition, metrics: Metric[]): boolean {
   if (definition.type !== 'cooling') return false;
   const pumpGroup = definition.deviceGroups?.find((g) => g.id === PUMP_GROUP_ID);
-  const pumpDevices = pumpGroup ? deriveDeviceGroupStatuses([pumpGroup], metrics, false)[0].devices : [];
+  if (!pumpGroup) return false;
+  const allPumpsHaveTag = pumpGroup.devices.every(
+    (device) => findMetric(metrics, device.metricIds.praca)?.hasTag === true
+  );
+  if (!allPumpsHaveTag) return false;
+  const pumpDevices = deriveDeviceGroupStatuses([pumpGroup], metrics, false)[0].devices;
   return deriveCoolingOperationalState(pumpDevices) === 'shutdown';
 }
 

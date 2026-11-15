@@ -38,6 +38,7 @@ function metric(overrides: Partial<Metric>): Metric {
     decimals: 2,
     history: [],
     alarm: false,
+    hasTag: true,
     ...overrides,
   };
 }
@@ -251,8 +252,21 @@ describe('AlarmBar — pasek jednowierszowy (ticker) przy przepełnieniu', () =>
 // wewnętrznie odpytuje `AREAS` po id obszaru, nie przyjmuje definicji jako
 // parametru.
 describe('collectAlarms — wyciszenie alarmu wyłączonej chłodni (pompy obiegowe)', () => {
-  test('chłodnia wyłączona (żadna pompa nie pracuje): temp/ciśnienie wyciszone, poziom NIE', () => {
-    const areas = [
+  /** Wszystkie 5 pomp obiegowych Chłodni 1 (z rejestru `AREAS`), stoją i mają tag. */
+  function pumpPraca(patch: (index: number) => Partial<Metric> = () => ({})): Metric[] {
+    return Array.from({ length: 5 }, (_, index) =>
+      metric({
+        id: `chlodnia-1-pompa-${index + 1}-praca`,
+        label: `Pompa ${index + 1} — Praca`,
+        value: 0,
+        unit: '',
+        ...patch(index),
+      })
+    );
+  }
+
+  function coolingWithAlarms(pumps: Metric[]): AreaSnapshot[] {
+    return [
       area({
         id: 'chlodnia-1',
         name: 'Chłodnia 1',
@@ -260,12 +274,36 @@ describe('collectAlarms — wyciszenie alarmu wyłączonej chłodni (pompy obieg
           metric({ id: 'chlodnia-1-temp', label: 'Temperatura wody na halę', alarm: true }),
           metric({ id: 'chlodnia-1-pressure', label: 'Ciśnienie wody na halę', alarm: true }),
           metric({ id: 'chlodnia-1-level', label: 'Poziom wody w zbiorniku', alarm: true }),
+          ...pumps,
         ],
       }),
     ];
+  }
 
-    const alarms = collectAlarms(areas);
+  test('chłodnia wyłączona (wszystkie pompy stoją, każdy PRACA z tagiem): temp/ciśnienie wyciszone, poziom NIE', () => {
+    const alarms = collectAlarms(coolingWithAlarms(pumpPraca()));
     expect(alarms.map((a) => a.metricId)).toEqual(['chlodnia-1-level']);
+  });
+
+  test('jeden PRACA pompy bez tagu (hasTag=false): chłodnia NIE jest wyłączona — nic nie jest wyciszane', () => {
+    const alarms = collectAlarms(coolingWithAlarms(pumpPraca((i) => (i === 2 ? { hasTag: false } : {}))));
+    expect(alarms.map((a) => a.metricId).sort()).toEqual([
+      'chlodnia-1-level',
+      'chlodnia-1-pressure',
+      'chlodnia-1-temp',
+    ]);
+  });
+
+  test('żaden PRACA pomp nie ma tagu albo brak metryk PRACA: nic nie jest wyciszane', () => {
+    const untagged = collectAlarms(coolingWithAlarms(pumpPraca(() => ({ hasTag: false }))));
+    const absent = collectAlarms(coolingWithAlarms([]));
+    for (const alarms of [untagged, absent]) {
+      expect(alarms.map((a) => a.metricId).sort()).toEqual([
+        'chlodnia-1-level',
+        'chlodnia-1-pressure',
+        'chlodnia-1-temp',
+      ]);
+    }
   });
 
   test('chłodnia pracuje (co najmniej jedna pompa PRACA=1): temp/ciśnienie NIE są wyciszone', () => {

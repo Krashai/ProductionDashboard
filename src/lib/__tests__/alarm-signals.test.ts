@@ -15,7 +15,7 @@ import type { AreaSnapshot, Metric } from '@/lib/types';
 const RECEIVED_AT = 1_700_000_000_000;
 
 function metric(overrides: Partial<Metric>): Metric {
-  return { id: 'm', label: 'L', value: 0, unit: '', decimals: 0, history: [], alarm: false, ...overrides };
+  return { id: 'm', label: 'L', value: 0, unit: '', decimals: 0, history: [], alarm: false, hasTag: true, ...overrides };
 }
 
 function area(overrides: Partial<AreaSnapshot>): AreaSnapshot {

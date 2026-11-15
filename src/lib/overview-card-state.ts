@@ -16,12 +16,58 @@ import { cn } from '@/lib/utils';
  * wypełnienia karty w spoczynku pozostaje biały, akcent niesie boczny pasek
  * (patrz `overviewAccentBarClasses`).
  */
-export function overviewCardStateClasses(alarm: boolean, offline: boolean): string {
+export function overviewCardStateClasses(alarm: boolean, offline: boolean, inactive = false): string {
+  return overviewCardClassesForState(resolveOverviewTileState(alarm, offline, inactive));
+}
+
+/** Jak `overviewCardStateClasses`, ale dla stanu już rozstrzygniętego przez
+ * `resolveOverviewTileState` — kafel, który i tak go potrzebuje do paska/
+ * poświaty/tekstu, nie rozstrzyga go drugi raz. */
+export function overviewCardClassesForState(state: OverviewTileState): string {
   return cn(
-    'bg-white border',
-    alarm ? 'border-rose-200 animate-alarm-flash motion-reduce:animate-none' : 'border-slate-200',
-    offline && 'grayscale-[0.5] opacity-75'
+    // `bg-slate-50` tylko dla nieaktywnego kafla — jedyna różnica tła względem
+    // białej karty; `cn` (twMerge) i tak zostawia jedno `bg-*`.
+    state.inactive ? 'bg-slate-50' : 'bg-white',
+    'border',
+    state.alarm ? 'border-rose-200 animate-alarm-flash motion-reduce:animate-none' : 'border-slate-200',
+    state.offline && 'grayscale-[0.5] opacity-75'
   );
+}
+
+export interface OverviewTileState {
+  alarm: boolean;
+  offline: boolean;
+  inactive: boolean;
+}
+
+/**
+ * Stan "nieaktywny" (`inactive`, decyzja użytkownika, listopad 2026): kafel
+ * temperatury/ciśnienia wyłączonej chłodni — wartość nadal widoczna (to nie
+ * "brak danych"), ale bez alarmu i przygaszona. Jedyne miejsce, które rozstrzyga
+ * kolizje stanów, żeby kafel i jego klasy nigdy się nie rozjechały:
+ * - `inactive` wygasza alarm (wyłączona chłodnia nie miga na czerwono),
+ * - `offline` unieważnia `inactive` — brak wiarygodnych danych ("—", szarość)
+ *   ma pierwszeństwo, a alarm działa wtedy jak dotąd.
+ */
+export function resolveOverviewTileState(alarm: boolean, offline: boolean, inactive: boolean): OverviewTileState {
+  const isInactive = inactive && !offline;
+  return { alarm: alarm && !isInactive, offline, inactive: isInactive };
+}
+
+/**
+ * Kolory tekstu kafla metryki. Nieaktywny: wartość `slate-500` zamiast
+ * `slate-900` (wyraźnie "zgaszona" obok aktywnych kafli, a kontrast na
+ * `bg-slate-50` ~4.5:1 — `slate-400` dawał ~2.45:1, za mało z dystansu
+ * kioskowego); jednostka i etykieta już były `slate-500`. Przyjmuje stan po
+ * `resolveOverviewTileState` — offline zostaje poza tym helperem, bo pokazuje
+ * własne "—".
+ */
+export function overviewTileTextClasses(state: OverviewTileState): { value: string; unit: string; label: string } {
+  return {
+    value: state.inactive ? 'text-slate-500' : 'text-slate-900',
+    unit: 'text-slate-500',
+    label: 'text-slate-500',
+  };
 }
 
 // Poświata paska statusu po lewej stronie karty — rgba() skopiowane wprost z

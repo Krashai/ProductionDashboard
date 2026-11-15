@@ -1,7 +1,8 @@
 'use client'
 
+import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { Pin, Snowflake, Wind, Zap, type LucideIcon } from 'lucide-react';
+import { Pin, PowerOff, Snowflake, Wind, Zap, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAreasData } from '@/hooks/useAreasData';
 import { useNow } from '@/hooks/useNow';
@@ -12,6 +13,7 @@ import { OverviewMetricTile } from '@/components/OverviewMetricTile';
 import { OverviewTankTile } from '@/components/OverviewTankTile';
 import { COLOR_MAP, type MetricCardColor } from '@/components/MetricCard';
 import { AREAS, type AreaDefinition } from '@/lib/areas';
+import { coolingSuppressedAlarmMetricIds } from '@/lib/device-status';
 import { fitValueChars } from '@/lib/overview-fit';
 import { computeTotalActivePowerKw } from '@/lib/overview-power-summary';
 import { areaDataState, isMetricUnavailable } from '@/lib/staleness';
@@ -46,6 +48,8 @@ const TOTAL_POWER_FIT_MIN_CHARS = 4;
 // Suma mocy wyświetlana bez miejsc po przecinku — ta sama wartość zasila
 // kafel i jego budżet znaków.
 const TOTAL_POWER_DECIMALS = 0;
+
+const NO_METRIC_IDS: ReadonlySet<string> = new Set();
 
 /**
  * Ekran domyślny pod `/` (decyzja #20, layout wg makiety z decyzji #27-30 —
@@ -179,14 +183,22 @@ export function OverviewView() {
  * (`slate`) — dawne kodowanie per sekcja (Chłodnia→blue, Sprężone
  * powietrze→emerald, Energia→amber, `metric-color.ts`) usunięte, bo jedyny
  * kolor, który ma cokolwiek sygnalizować w tym UI, to rose przy alarmie.
+ *
+ * `badge` — opcjonalna etykieta w tym samym rzędzie, na prawo od nazwy
+ * (np. "Chłodnia wyłączona"). Poza `<h2>`, żeby nazwa dostępna nagłówka
+ * została sama nazwą sekcji. Etykieta MUSI być niższa od chipa ikony i nie
+ * może się zawijać (patrz `CoolingShutdownBadge`) — inaczej rząd urośnie i
+ * zepchnie kafle, a przegląd ma się mieścić bez przewijania.
  */
 function SectionHeading({
   icon: Icon,
   color,
+  badge,
   children,
 }: {
   icon: LucideIcon;
   color: MetricCardColor;
+  badge?: ReactNode;
   children: string;
 }) {
   return (
@@ -202,7 +214,37 @@ function SectionHeading({
       <h2 className="text-lg xl:text-xl 2xl:text-2xl font-black text-slate-900 uppercase tracking-tight leading-none">
         {children}
       </h2>
+      {badge}
     </div>
+  );
+}
+
+/**
+ * Etykieta "Chłodnia wyłączona" (wszystkie pompy obiegowe stoją, decyzja
+ * użytkownika, listopad 2026). Neutralna, pełna szarość (`slate-600` + biały
+ * tekst) zamiast rose — rose jest zarezerwowane dla alarmów (patrz
+ * `overview-card-state.ts`), a wyłączona chłodnia to stan normalny, nie awaria.
+ * Stała, bez migania; ma być czytelna z dystansu kioskowego, więc skaluje się
+ * razem z nagłówkiem (base → `xl:` → `2xl:`).
+ *
+ * Wysokość: ikona + padding dają ~26/32/40 px (base/`xl:`/`2xl:`) przy chipie
+ * ikony nagłówka 36/42/46 px, więc rząd nagłówka się nie zmienia (zmierzone
+ * Playwrightem, okna 800–2560 px szerokości). `leading-none` jest powtórzone na `xl:`/`2xl:`:
+ * `xl:text-base`/`2xl:text-xl` niosą własny line-height i bez tego nadpisują
+ * bazowe `leading-none` (etykieta rosła do 40/48 px i przesuwała kafle).
+ * `whitespace-nowrap` + `shrink-0` — etykieta nigdy nie zawija się do drugiej
+ * linii; w `narrow:` (okno ~940 px, kolumna Chłodni ~400 px) jest mniejsza,
+ * bez ikony, żeby zmieścić się obok nazwy sekcji.
+ */
+function CoolingShutdownBadge({ areaId }: { areaId: string }) {
+  return (
+    <span
+      data-testid={`overview-cooling-shutdown-${areaId}`}
+      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-slate-600 px-3 py-1.5 xl:px-3.5 xl:py-2 2xl:px-4 2xl:py-2.5 text-xs xl:text-base 2xl:text-xl font-black uppercase leading-none xl:leading-none 2xl:leading-none tracking-wider text-white narrow:gap-0 narrow:px-2.5 narrow:py-1.5 narrow:text-xs narrow:leading-none narrow:tracking-wide"
+    >
+      <PowerOff aria-hidden="true" className="w-3.5 h-3.5 xl:w-4 xl:h-4 2xl:w-5 2xl:h-5 narrow:hidden" strokeWidth={2.5} />
+      Chłodnia wyłączona
+    </span>
   );
 }
 
@@ -224,9 +266,22 @@ function CoolingRow({
 }) {
   const offline = isAreaUnavailable(snapshot, now);
   const metrics = snapshot?.metrics ?? [];
-  const tempMetric = metrics.find((m) => m.unit === '°C');
-  const pressureMetric = metrics.find((m) => m.unit === 'bar');
-  const levelMetric = metrics.find((m) => m.unit === 'cm');
+  // Chłodnia wyłączona = każdy PRACA pomp ma tag i żadna pompa nie pracuje
+  // (reguła w `isCoolingShutdown`; pompy bez tagu nie dowodzą wyłączenia).
+  // Jawny warunek na snapshot zostaje jako zabezpieczenie przed pierwszą
+  // ramką. Offline (po oknie wstrzymania) ma pierwszeństwo: dane
+  // niewiarygodne, zostaje wygląd offline bez etykiety.
+  // Bez histerezy — gdy tylko jakaś pompa ruszy, wszystko wraca od razu.
+  // Zbiór to te same metryki, których alarm wycisza `AlarmBar`/`CoolingAreaView`
+  // (temperatura i ciśnienie; poziom zbiornika NIE — to fizyczny stan
+  // zbiornika). Jest niepusty dokładnie wtedy, gdy chłodnia jest wyłączona.
+  const inactiveMetricIds =
+    snapshot !== undefined && !offline ? coolingSuppressedAlarmMetricIds(definition, metrics) : NO_METRIC_IDS;
+  const isShutdown = inactiveMetricIds.size > 0;
+  // Po id, jak w `CoolingAreaView` — te same id wchodzą do zbioru wyżej.
+  const tempMetric = metrics.find((m) => m.id === `${definition.id}-temp`);
+  const pressureMetric = metrics.find((m) => m.id === `${definition.id}-pressure`);
+  const levelMetric = metrics.find((m) => m.id === `${definition.id}-level`);
   const fitChars = fitValueChars(
     [
       ...[tempMetric, pressureMetric].flatMap((m) => (m ? [{ value: m.value, decimals: m.decimals }] : [])),
@@ -249,7 +304,11 @@ function CoolingRow({
     // W `narrow:` wiersze są równe (Energia zajmuje dwa), więc wyśrodkowanie
     // nie jest potrzebne — sekcja rozciąga się na cały swój wiersz.
     <section className={cn('min-h-0 shrink-0 self-center narrow:self-stretch', NARROW_SECTION)}>
-      <SectionHeading icon={Snowflake} color="slate">
+      <SectionHeading
+        icon={Snowflake}
+        color="slate"
+        badge={isShutdown ? <CoolingShutdownBadge areaId={definition.id} /> : undefined}
+      >
         {definition.name}
       </SectionHeading>
       <div className={cn('grid grid-cols-3 gap-2 xl:gap-3 2xl:gap-4', NARROW_TILE_ROW)}>
@@ -262,6 +321,7 @@ function CoolingRow({
             decimals={tempMetric.decimals}
             alarm={tempMetric.alarm}
             offline={offline}
+            inactive={inactiveMetricIds.has(tempMetric.id)}
             fitChars={fitChars}
           />
         )}
@@ -274,6 +334,7 @@ function CoolingRow({
             decimals={pressureMetric.decimals}
             alarm={pressureMetric.alarm}
             offline={offline}
+            inactive={inactiveMetricIds.has(pressureMetric.id)}
             fitChars={fitChars}
           />
         )}

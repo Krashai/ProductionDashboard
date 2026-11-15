@@ -59,6 +59,7 @@ function metric(overrides: Partial<Metric>): Metric {
     decimals: 1,
     history: [190, 195, 200],
     alarm: false,
+    hasTag: true,
     ...overrides,
   };
 }

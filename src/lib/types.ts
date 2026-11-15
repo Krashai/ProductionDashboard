@@ -22,6 +22,16 @@ export interface Metric {
    * so call sites that never set it keep their previous behavior.
    */
   online?: boolean;
+  /** Czy metryka ma przypisany tag w backendzie. Backend wysyła metrykę BEZ
+   * tagu jako `value: null, online: false` — także gdy PLC obszaru działa — a
+   * mapper robi z tego `value: 0`, więc sam odczyt nie odróżnia "stoi" od
+   * "niepodłączone". Wyprowadzane w `mapArea` (mapPayload.ts): przy online'owym
+   * obszarze `online: false` metryki = brak tagu; przy offline'owym zostaje
+   * wartość z poprzedniej ramki (zerwany PLC zeruje `online` wszystkich
+   * metryk, więc nic z niego nie wynika). Wymagane, żeby kompilator wskazał
+   * każde miejsce budujące `Metric`. Czyta je reguła "chłodnia wyłączona"
+   * (`isCoolingShutdown`): niepodłączone pompy nie dowodzą, że chłodnia stoi. */
+  hasTag: boolean;
 }
 
 /** Alarm tagu spoza katalogu metryk (np. bit słowa awarii) — nie ma karty

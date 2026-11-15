@@ -28,8 +28,10 @@ describe('generateSnapshot', () => {
 
     for (const metric of snapshot.metrics) {
       expect(Object.keys(metric).sort()).toEqual(
-        ['alarm', 'decimals', 'history', 'id', 'label', 'unit', 'value'].sort()
+        ['alarm', 'decimals', 'hasTag', 'history', 'id', 'label', 'unit', 'value'].sort()
       );
+      // Mock nie symuluje niepodłączonych tagów — także PRACA/AWARIA (unit "").
+      expect(metric.hasTag).toBe(true);
       expect(Array.isArray(metric.history)).toBe(true);
       expect(typeof metric.alarm).toBe('boolean');
     }
