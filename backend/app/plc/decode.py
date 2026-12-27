@@ -22,6 +22,8 @@ Ported/rewritten from the ProductionMonitor gateway pattern
 """
 from __future__ import annotations
 
+import math
+
 from snap7.util import (
     get_real,
     get_int,
@@ -41,6 +43,13 @@ class UnsupportedTagTypeError(ValueError):
     """Raised when a Tag.type is not one of SUPPORTED_TAG_TYPES."""
 
 
+class NonFiniteValueError(ValueError):
+    """Raised when a REAL holds NaN or +/-Infinity (e.g. a disconnected
+    sensor or a division by zero in the PLC program). JSON cannot represent
+    those, so a single one would make the whole STATE_UPDATE frame
+    unparseable for every client. Such a value is not a reading."""
+
+
 def decode_tag_value(
     raw_data: bytearray, offset: int, tag_type: str, bit: int = 0
 ):
@@ -48,6 +57,7 @@ def decode_tag_value(
 
     Raises:
         UnsupportedTagTypeError: unknown tag_type.
+        NonFiniteValueError: a REAL that is NaN or +/-Infinity.
         Exception: whatever the underlying snap7.util getter raises
             (e.g. index errors for an out-of-range offset) — propagated
             on purpose, see module docstring.
@@ -57,7 +67,10 @@ def decode_tag_value(
         raise UnsupportedTagTypeError(f"Unsupported tag type: {tag_type!r}")
 
     if t_type == "REAL":
-        return get_real(raw_data, offset)
+        value = get_real(raw_data, offset)
+        if not math.isfinite(value):
+            raise NonFiniteValueError(f"REAL value is not a finite number: {value}")
+        return value
     if t_type == "INT":
         return get_int(raw_data, offset)
     if t_type == "DINT":

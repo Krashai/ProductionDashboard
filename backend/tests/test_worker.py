@@ -15,6 +15,7 @@ import socket
 from unittest.mock import MagicMock
 
 import pytest
+from snap7.error import S7ConnectionError, S7PacketLostError, S7ProtocolError, S7TimeoutError
 from snap7.util import set_bool, set_int, set_real, set_string
 
 from app.plc.live_store import LiveStore
@@ -442,3 +443,160 @@ def test_tighten_read_timeout_swallows_exceptions_from_set_param():
     mock_client.set_param.side_effect = RuntimeError("param not supported")
 
     _tighten_read_timeout(mock_client)  # must not raise
+
+
+# --- One bad address must not take the whole PLC offline -------------------
+# python-snap7 raises S7ProtocolError when the PLC *answers* with a refusal
+# (missing DB, offset past the end of the block) and S7ConnectionError /
+# S7TimeoutError when the link itself is gone.
+
+def _plc_memory(blocks):
+    """db_read double that refuses reads outside `blocks`, like a real PLC."""
+
+    def db_read(db_num, start, size):
+        block = blocks.get(db_num)
+        if block is None or start + size > len(block):
+            raise S7ProtocolError("Read operation failed: address out of range (0x05)")
+        return bytearray(block[start:start + size])
+
+    return db_read
+
+
+def _real_block(size, **values_at_offset):
+    block = bytearray(size)
+    for offset, value in values_at_offset.items():
+        set_real(block, int(offset.removeprefix("at")), value)
+    return block
+
+
+def test_missing_db_does_not_take_down_tags_from_other_dbs():
+    tags = [
+        _tag(id=1, name="Bad", db=99, offset=0),
+        _tag(id=2, name="Good", db=1, offset=0),
+    ]
+    worker, mock_client, live_store = _worker_with_mock_client(_plc_config(), tags)
+    mock_client.db_read.side_effect = _plc_memory({1: _real_block(8, at0=4.5)})
+
+    worker.run_once()
+
+    state = live_store.snapshot()[1]
+    assert state["online"] is True
+    assert state["tag_values"] == {"Good": pytest.approx(4.5)}
+
+
+def test_offset_past_the_end_of_a_db_does_not_take_down_its_other_tags():
+    tags = [
+        _tag(id=1, name="First", db=1, offset=0),
+        _tag(id=2, name="Bad", db=1, offset=500),
+        _tag(id=3, name="Last", db=1, offset=4),
+    ]
+    worker, mock_client, live_store = _worker_with_mock_client(_plc_config(), tags)
+    mock_client.db_read.side_effect = _plc_memory({1: _real_block(8, at0=1.5, at4=2.5)})
+
+    worker.run_once()
+
+    state = live_store.snapshot()[1]
+    assert state["online"] is True
+    assert state["tag_values"] == {"First": pytest.approx(1.5), "Last": pytest.approx(2.5)}
+
+
+def test_plc_refusing_every_configured_address_is_offline():
+    worker, mock_client, live_store = _worker_with_mock_client(
+        _plc_config(), [_tag(id=1, db=99), _tag(id=2, name="Other", db=98)]
+    )
+    mock_client.db_read.side_effect = _plc_memory({})
+
+    worker.run_once()
+
+    state = live_store.snapshot()[1]
+    assert state["online"] is False
+    assert state["error"] == "read_failed"
+
+
+@pytest.mark.parametrize(
+    "error", [S7TimeoutError("Receive timeout"), S7ConnectionError("lost"), S7PacketLostError("lost")]
+)
+def test_lost_connection_fails_the_cycle_without_retrying_tag_by_tag(error):
+    """Per-tag retries on a dead link would each wait out the read timeout."""
+    tags = [_tag(id=i, name=f"T{i}", db=1, offset=4 * i) for i in range(5)]
+    worker, mock_client, live_store = _worker_with_mock_client(_plc_config(), tags)
+    mock_client.db_read.side_effect = error
+
+    worker.run_once()
+
+    assert mock_client.db_read.call_count == 1
+    assert live_store.snapshot()[1]["online"] is False
+    mock_client.disconnect.assert_called_once()
+
+
+def test_non_finite_reading_is_skipped_and_the_other_tags_survive():
+    tags = [_tag(id=1, name="Broken", offset=0), _tag(id=2, name="Good", offset=4)]
+    worker, mock_client, live_store = _worker_with_mock_client(_plc_config(), tags)
+    mock_client.db_read.side_effect = _plc_memory({1: _real_block(8, at0=float("nan"), at4=2.5)})
+
+    worker.run_once()
+
+    state = live_store.snapshot()[1]
+    assert state["online"] is True
+    assert state["tag_values"] == {"Good": pytest.approx(2.5)}
+
+
+# --- Log state changes, not every cycle (the Pi logs to an SD card) --------
+
+def _worker_records(caplog):
+    return [r for r in caplog.records if r.name == "app.plc.worker"]
+
+
+def test_unreachable_plc_is_logged_once_and_again_after_recovery(caplog):
+    worker, mock_client, _ = _worker_with_mock_client(_plc_config(), [])
+    mock_client.get_connected.return_value = False
+    mock_client.connect.side_effect = RuntimeError("unreachable")
+
+    with caplog.at_level(logging.INFO, logger="app.plc.worker"):
+        for _ in range(3):
+            worker.run_once()
+        assert len(_worker_records(caplog)) == 1
+
+        mock_client.connect.side_effect = None
+        for _ in range(3):
+            worker.run_once()
+        assert len(_worker_records(caplog)) == 2
+        # WARNING: uvicorn leaves the root logger at its default level, so an
+        # INFO recovery line would never show up in `docker logs`.
+        assert _worker_records(caplog)[-1].levelno == logging.WARNING
+
+        mock_client.connect.side_effect = RuntimeError("unreachable")
+        worker.run_once()
+        assert len(_worker_records(caplog)) == 3
+
+
+def test_healthy_first_cycle_logs_nothing(caplog):
+    worker, mock_client, _ = _worker_with_mock_client(_plc_config(), [])
+
+    with caplog.at_level(logging.INFO, logger="app.plc.worker"):
+        worker.run_once()
+
+    assert _worker_records(caplog) == []
+
+
+def test_unreadable_tag_is_logged_once_until_it_recovers(caplog):
+    tags = [_tag(id=1, name="Flaky", offset=0), _tag(id=2, name="Good", offset=4)]
+    worker, mock_client, _ = _worker_with_mock_client(_plc_config(), tags)
+    broken = _plc_memory({1: _real_block(8, at0=float("nan"))})
+    healthy = _plc_memory({1: _real_block(8, at0=1.0)})
+
+    with caplog.at_level(logging.INFO, logger="app.plc.worker"):
+        mock_client.db_read.side_effect = broken
+        for _ in range(3):
+            worker.run_once()
+        assert len(_worker_records(caplog)) == 1
+        assert "Flaky" in caplog.text
+
+        mock_client.db_read.side_effect = healthy
+        for _ in range(3):
+            worker.run_once()
+        assert len(_worker_records(caplog)) == 2
+
+        mock_client.db_read.side_effect = broken
+        worker.run_once()
+        assert len(_worker_records(caplog)) == 3

@@ -17,7 +17,7 @@ from snap7.util import (
     set_byte,
 )
 
-from app.plc.decode import decode_tag_value, UnsupportedTagTypeError
+from app.plc.decode import NonFiniteValueError, UnsupportedTagTypeError, decode_tag_value
 
 
 def _buffer(size: int = 32) -> bytearray:
@@ -111,3 +111,13 @@ def test_out_of_range_offset_raises_value_error_not_silent_none():
     buf = _buffer(2)
     with pytest.raises(Exception):
         decode_tag_value(buf, 50, "REAL")
+
+
+@pytest.mark.parametrize("raw", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_real_raises_instead_of_reaching_the_payload(raw):
+    """NaN/Infinity have no JSON representation: one such value used to make
+    the whole STATE_UPDATE frame unparseable and /status answer 500."""
+    buf = _buffer()
+    set_real(buf, 0, raw)
+    with pytest.raises(NonFiniteValueError):
+        decode_tag_value(buf, 0, "REAL")

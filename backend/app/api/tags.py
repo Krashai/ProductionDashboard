@@ -49,6 +49,16 @@ def _assert_metric_id_matches_plc_area(plc: Plc, metric_id: str) -> None:
         )
 
 
+def _assert_type_fits_metric(tag_type: str, metric_id: str) -> None:
+    """Wallboard metrics are numeric; text there can never be displayed.
+    Diagnostic tags (metric_id outside the catalog) may be of any type."""
+    if tag_type == "STRING" and metric_id in METRIC_TO_AREA:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Metryka {metric_id!r} jest liczbowa, więc zmienna nie może być typu STRING.",
+        )
+
+
 def _assert_alarm_survives_type_change(tag: Tag, new_type: str) -> None:
     """Changing a tag's type must not leave behind an alarm rule that can
     no longer fire (bit 12 on a BYTE, a threshold on a BOOL...)."""
@@ -103,6 +113,7 @@ def get_tag(tag_id: int, db: Session = Depends(get_db)):
 def create_tag(payload: TagCreate, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     plc = _get_plc_or_404(db, payload.plc_id)
     _assert_metric_id_matches_plc_area(plc, payload.metric_id)
+    _assert_type_fits_metric(payload.type, payload.metric_id)
     tag = Tag(**payload.model_dump())
     db.add(tag)
     try:
@@ -122,6 +133,7 @@ def update_tag(
     tag = _get_or_404(db, tag_id)
     plc = _get_plc_or_404(db, payload.plc_id)
     _assert_metric_id_matches_plc_area(plc, payload.metric_id)
+    _assert_type_fits_metric(payload.type, payload.metric_id)
     if payload.type != tag.type:
         _assert_alarm_survives_type_change(tag, payload.type)
     for field, value in payload.model_dump().items():
