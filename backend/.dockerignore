@@ -8,3 +8,7 @@ htmlcov/
 data/
 *.db
 .git/
+
+# Holds ADMIN_API_TOKEN. Compose reads it from the host and passes it in as an
+# environment variable, so the image never needs it.
+.env*
