@@ -27,6 +27,13 @@ services:
     image: production-dashboard-frontend:latest
     container_name: dashboard-frontend
     restart: unless-stopped
+    # Docker's default json-file driver never rotates. Cap it so the log
+    # can't fill the Raspberry Pi's SD card (at most 3 x 10 MB).
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "3002:3000"
     networks:

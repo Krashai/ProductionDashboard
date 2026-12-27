@@ -22,7 +22,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
-RUN curl -L https://sourceforge.net/projects/snap7/files/1.4.2/snap7-full-1.4.2.7z/download -o snap7.7z \
+
+# SourceForge serves the archive from whichever mirror it picks, so pin the
+# content: the build stops on any mismatch. SourceForge itself publishes only
+# an MD5 (b7b439b837ead196a63c194b74ca9d33); the SHA-256 was computed from a
+# download that matches it. Recompute both when changing the version.
+ARG SNAP7_SHA256=1f4270cde8684957770a10a1d311c226e670d9589c69841a9012e818f7b9f80e
+RUN curl -fsSL https://sourceforge.net/projects/snap7/files/1.4.2/snap7-full-1.4.2.7z/download -o snap7.7z \
+    && echo "${SNAP7_SHA256}  snap7.7z" | sha256sum -c - \
     && 7z x snap7.7z \
     && rm snap7.7z
 

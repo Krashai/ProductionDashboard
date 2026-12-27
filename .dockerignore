@@ -6,5 +6,4 @@ backend
 .git
 .claude
 *.md
-.env
-.env*.local
+.env*
