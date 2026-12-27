@@ -17,7 +17,10 @@ import threading
 from pathlib import Path
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.admin import router as admin_router
@@ -25,6 +28,7 @@ from app.api.alarm_config import router as alarm_config_router
 from app.api.areas import router as areas_router
 from app.api.backup import router as backup_router
 from app.api.bit_alarms import router as bit_alarms_router
+from app.api.body_limit import BodySizeLimitMiddleware
 from app.api.live import router as live_router
 from app.api.plcs import router as plcs_router
 from app.api.rate_limit import FailedAuthLimiter
@@ -43,7 +47,19 @@ from app.plc.supervisor import PollingSupervisor
 from app.plc.worker import PLCWorker, _default_client_factory, _default_tcp_probe
 
 
+# Repeated guesses are only slowed down, never locked out (see
+# app.api.deps.require_admin_token), so the token itself has to be
+# unguessable. README's `secrets.token_urlsafe(32)` gives 43 characters.
+MIN_ADMIN_TOKEN_LENGTH = 16
+
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's default 422 body minus `input`: it echoes the rejected
+    value, and a NaN or Infinity there cannot be written as JSON (500)."""
+    errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+    return JSONResponse({"detail": jsonable_encoder(errors)}, status_code=422)
 
 
 class _RevalidatedStaticFiles(StaticFiles):
@@ -69,12 +85,13 @@ def create_app(
 ) -> FastAPI:
     """Build one fully-wired app instance.
 
-    ``admin_token`` guards every mutating /api/* route (see
+    ``admin_token`` guards the configuration API and /status (see
     app.api.deps.require_admin_token) and is resolved from, in order: the
     explicit argument (tests), then the ``ADMIN_API_TOKEN`` env var
     (production/Docker). There is deliberately no hardcoded fallback —
     if neither is set, this raises immediately rather than silently
-    running with an open write API.
+    running with an open write API — and the same goes for a token
+    shorter than MIN_ADMIN_TOKEN_LENGTH.
 
     ``auth_limiter`` (HIGH #B4) is an optional pre-built
     ``FailedAuthLimiter`` — mainly so tests can inject one constructed
@@ -101,6 +118,12 @@ def create_app(
             "ADMIN_API_TOKEN must be set (env var, or admin_token= for "
             "tests) — refusing to start with an unauthenticated write API. "
             "No default token is hardcoded, by design."
+        )
+    if len(admin_token) < MIN_ADMIN_TOKEN_LENGTH:
+        raise RuntimeError(
+            f"ADMIN_API_TOKEN must have at least {MIN_ADMIN_TOKEN_LENGTH} characters "
+            f"(got {len(admin_token)}) — refusing to start with a guessable token. Generate one "
+            'with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"'
         )
 
     engine, session_local = build_engine_and_sessionmaker(database_url)
@@ -137,6 +160,8 @@ def create_app(
             engine.dispose()
 
     app = FastAPI(title="ProductionDashboard PLC Backend", lifespan=lifespan)
+    app.add_middleware(BodySizeLimitMiddleware)
+    app.add_exception_handler(RequestValidationError, _validation_error)
     app.state.session_local = session_local
     app.state.engine = engine
     app.state.supervisor = supervisor

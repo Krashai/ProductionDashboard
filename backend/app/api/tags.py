@@ -10,8 +10,7 @@ from app.db.schemas import TagCreate, TagRead, TagUpdate
 from app.domain.alarm_kinds import rule_incompatibility
 from app.domain.areas import METRIC_TO_AREA
 
-router = APIRouter(prefix="/api/tags", tags=["tags"])
-_write_protected = [Depends(require_admin_token)]
+router = APIRouter(prefix="/api/tags", tags=["tags"], dependencies=[Depends(require_admin_token)])
 
 
 def _get_or_404(db: Session, tag_id: int) -> Tag:
@@ -99,7 +98,7 @@ def get_tag(tag_id: int, db: Session = Depends(get_db)):
     return _get_or_404(db, tag_id)
 
 
-@router.post("", response_model=TagRead, status_code=201, dependencies=_write_protected)
+@router.post("", response_model=TagRead, status_code=201)
 def create_tag(payload: TagCreate, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     plc = _get_plc_or_404(db, payload.plc_id)
     _assert_metric_id_matches_plc_area(plc, payload.metric_id)
@@ -115,7 +114,7 @@ def create_tag(payload: TagCreate, request: Request, background_tasks: Backgroun
     return tag
 
 
-@router.put("/{tag_id}", response_model=TagRead, dependencies=_write_protected)
+@router.put("/{tag_id}", response_model=TagRead)
 def update_tag(
     tag_id: int, payload: TagUpdate, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)
 ):
@@ -136,7 +135,7 @@ def update_tag(
     return tag
 
 
-@router.delete("/{tag_id}", status_code=204, dependencies=_write_protected)
+@router.delete("/{tag_id}", status_code=204)
 def delete_tag(tag_id: int, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     tag = _get_or_404(db, tag_id)
     db.delete(tag)

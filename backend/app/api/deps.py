@@ -15,18 +15,26 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 
+def _same_token(given: str, expected: str) -> bool:
+    # As bytes: compare_digest raises TypeError for non-ASCII strings.
+    return hmac.compare_digest(
+        given.encode("utf-8", "surrogateescape"), expected.encode("utf-8", "surrogateescape")
+    )
+
+
 async def require_admin_token(
     request: Request,
     x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
 ) -> None:
-    """Guards every mutating (POST/PUT/DELETE) /api/* route.
+    """Guards every route that reads or changes the PLC configuration.
 
     NewBackendPlan.md decision #9 ("WS bez auth") applies ONLY to /ws —
-    read-only telemetry on an internal network. It says nothing about the
-    REST CRUD surface, and leaving that unauthenticated would let any
-    host on the network delete PLC config (instant polling DoS) or
-    repoint a PLC's IP (falsified wallboard readings). GET endpoints and
-    /ws are intentionally left open; only writes require this header.
+    read-only telemetry on an internal network. An unauthenticated write
+    API would let any host on the network delete PLC config (instant
+    polling DoS) or repoint a PLC's IP (falsified wallboard readings), and
+    open reads would hand out every PLC's address and DB layout. Only /ws,
+    the panel's page and static files, and the area catalog (/api/areas)
+    are left open; none of them carries addressing.
 
     The expected token is read from `request.app.state.admin_token`,
     which `app.main.create_app()` populates from the `ADMIN_API_TOKEN`
@@ -46,7 +54,7 @@ async def require_admin_token(
     client_key = request.client.host if request.client else "unknown"
 
     expected = request.app.state.admin_token
-    if x_admin_token and hmac.compare_digest(x_admin_token, expected):
+    if x_admin_token and _same_token(x_admin_token, expected):
         limiter.reset(client_key)
         return
 

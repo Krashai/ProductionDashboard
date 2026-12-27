@@ -1,3 +1,6 @@
+from app.db.models import Plc
+
+
 def _plc_payload(**overrides):
     payload = dict(
         name="Chłodnia 1", area_id="chlodnia-1", ip="10.10.0.10",
@@ -165,3 +168,45 @@ def test_create_plc_rejects_rack_above_bounds(client):
 def test_create_plc_rejects_slot_above_bounds(client):
     resp = client.post("/api/plcs", json=_plc_payload(slot=99))
     assert resp.status_code == 422
+
+
+# --- changing the area must not orphan the PLC's tags ------------------------
+
+def _add_tag(client, plc_id, metric_id):
+    resp = client.post("/api/tags", json=dict(
+        plc_id=plc_id, name=metric_id, db=1, offset=0, bit=0, type="REAL",
+        metric_id=metric_id, label="L", unit="", decimals=1,
+    ))
+    assert resp.status_code == 201, resp.text
+
+
+def test_area_change_is_rejected_while_tags_belong_to_the_old_area(client):
+    plc = client.post("/api/plcs", json=_plc_payload()).json()
+    _add_tag(client, plc["id"], "chlodnia-1-temp")
+
+    resp = client.put(f"/api/plcs/{plc['id']}", json=_plc_payload(area_id="chlodnia-2"))
+
+    assert resp.status_code == 409
+    assert "chlodnia-1-temp" in resp.json()["detail"]
+    assert client.get(f"/api/plcs/{plc['id']}").json()["area_id"] == "chlodnia-1"
+
+
+def test_area_change_is_allowed_with_only_diagnostic_tags(client):
+    plc = client.post("/api/plcs", json=_plc_payload()).json()
+    _add_tag(client, plc["id"], "diagnostyka-wlasna")
+
+    resp = client.put(f"/api/plcs/{plc['id']}", json=_plc_payload(area_id="chlodnia-2"))
+
+    assert resp.status_code == 200
+
+
+def test_plc_orphaned_by_an_older_version_can_be_edited_and_moved_back(client, app):
+    plc = client.post("/api/plcs", json=_plc_payload()).json()
+    _add_tag(client, plc["id"], "chlodnia-1-temp")
+    with app.state.session_local() as db:
+        db.get(Plc, plc["id"]).area_id = "chlodnia-2"
+        db.commit()
+
+    url = f"/api/plcs/{plc['id']}"
+    assert client.put(url, json=_plc_payload(area_id="chlodnia-2", name="Nowa")).status_code == 200
+    assert client.put(url, json=_plc_payload(area_id="chlodnia-1")).status_code == 200

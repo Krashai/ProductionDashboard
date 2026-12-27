@@ -82,7 +82,7 @@ function updateTabBadges() {
 async function downloadBackup(button) {
   await withBusy(button, 'Pobieranie…', async () => {
     try {
-      const data = await api('/api/config/export', { auth: true });
+      const data = await api('/api/config/export');
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = h('a', { href: URL.createObjectURL(blob), download: `konfiguracja-plc-${new Date().toISOString().slice(0, 10)}.json` });
       document.body.append(a);
@@ -160,7 +160,7 @@ function showLogin(message) {
       const button = form.querySelector('button');
       await withBusy(button, 'Sprawdzanie…', async () => {
         try {
-          await api('/api/auth/check', { auth: true, token: input.value.trim() });
+          await api('/api/auth/check', { token: input.value.trim() });
           setToken(input.value.trim());
           overlay.hidden = true;
           resolve();
@@ -178,7 +178,7 @@ async function ensureLoggedIn() {
   const token = getToken();
   if (token) {
     try {
-      await api('/api/auth/check', { auth: true, token });
+      await api('/api/auth/check', { token });
       return;
     } catch {
       clearToken();

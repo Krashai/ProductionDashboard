@@ -13,7 +13,7 @@ from app.api.deps import get_db, get_live_store, require_admin_token
 from app.db.config_loader import load_all
 from app.plc.aggregator import evaluate_tag_alarms, tag_display_value
 
-router = APIRouter(tags=["live"])
+router = APIRouter(tags=["live"], dependencies=[Depends(require_admin_token)])
 
 
 @router.get("/api/live")
@@ -50,7 +50,7 @@ def get_live(request: Request, db: Session = Depends(get_db), live_store=Depends
     }
 
 
-@router.get("/api/auth/check", status_code=204, dependencies=[Depends(require_admin_token)])
+@router.get("/api/auth/check", status_code=204)
 def auth_check():
     """204 when X-Admin-Token is valid — lets the login screen verify a
     token before storing it, instead of failing on the first save."""

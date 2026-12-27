@@ -1,9 +1,9 @@
 """Development server with simulated PLCs — for trying the admin panel and
 the wallboard without any S7 hardware. NOT for production.
 
-    ADMIN_API_TOKEN=dev DASHBOARD_DB_PATH=/tmp/sim.db \\
+    ADMIN_API_TOKEN=dev-token-sim-only DASHBOARD_DB_PATH=/tmp/sim.db \\
         .venv/bin/uvicorn tools.sim_server:app --port 8001
-    .venv/bin/python -m tools.seed_demo --url http://127.0.0.1:8001 --token dev
+    .venv/bin/python -m tools.seed_demo --url http://127.0.0.1:8001 --token dev-token-sim-only
 
 Every configured tag gets a plausible, slowly drifting value: analog values
 by unit, PRACA mostly on, AWARIA rarely on, fault words with an occasional

@@ -19,8 +19,9 @@ services:
       - dashboard_plc_data:/app/data
     environment:
       - DASHBOARD_DB_PATH=/app/data/dashboard.db
-      # Required, no default: guards every mutating (POST/PUT/DELETE)
-      # /api/* route (see app/api/deps.py:require_admin_token). Provide
+      # Required, no default, at least 16 characters: guards the
+      # configuration API and /status (see
+      # app/api/deps.py:require_admin_token). Provide
       # via a `.env` file next to this compose file (git-ignored) or a
       # shell export before `docker compose up` — the ${VAR:?...} syntax
       # below makes compose refuse to start rather than silently run

@@ -49,10 +49,13 @@ function messageFrom(status, body) {
   return `Błąd ${status}.`;
 }
 
-export async function api(path, { method = 'GET', body, auth = method !== 'GET', token } = {}) {
+export async function api(path, { method = 'GET', body, token } = {}) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (auth) headers['X-Admin-Token'] = token ?? getToken() ?? '';
+  headers['X-Admin-Token'] = token ?? getToken() ?? '';
+  // Nagłówek HTTP nie przeniesie np. „ł” (fetch rzuciłby błędem jak przy
+  // braku sieci), a taki token i tak nie może być prawidłowy.
+  if (/[^\u0000-\u00ff]/.test(headers['X-Admin-Token'])) throw new ApiError('Nieprawidłowy token.', 401);
   let resp;
   try {
     resp = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });

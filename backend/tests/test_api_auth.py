@@ -1,6 +1,6 @@
-"""Auth coverage for CRITICAL finding #2: every mutating (POST/PUT/DELETE)
-/api/* route must require a valid X-Admin-Token header. GET endpoints and
-/ws stay open (NewBackendPlan.md decision #9 only ever covered /ws).
+"""Auth coverage: every /api/* route that reads or changes the PLC
+configuration, and /status, requires a valid X-Admin-Token header. Only the
+wallboard's /ws, the panel's own page and the static area catalog are open.
 """
 import pytest
 from fastapi.testclient import TestClient
@@ -34,16 +34,37 @@ def _seed_plc_and_tag(client):
     return plc, tag
 
 
-# --- GET stays open, no token needed ---------------------------------
+# --- reads ------------------------------------------------------------
 
-def test_get_endpoints_do_not_require_a_token(anon_client):
-    assert anon_client.get("/api/plcs").status_code == 200
-    assert anon_client.get("/api/tags").status_code == 200
-    assert anon_client.get("/api/thresholds").status_code == 200
-    assert anon_client.get("/api/bit-alarms").status_code == 200
-    assert anon_client.get("/api/areas").status_code == 200
-    assert anon_client.get("/status").status_code == 200
+@pytest.mark.parametrize("path", [
+    "/api/plcs", "/api/plcs/1", "/api/tags", "/api/tags/1", "/api/tags/1/alarm",
+    "/api/thresholds", "/api/thresholds/1", "/api/bit-alarms", "/api/bit-alarms/1",
+    "/api/alarm-configs", "/api/live", "/status",
+])
+def test_reading_configuration_requires_a_token(anon_client, path):
+    assert anon_client.get(path).status_code == 401
+
+
+def test_panel_page_area_catalog_and_wallboard_socket_stay_open(anon_client):
     assert anon_client.get("/").status_code == 200
+    assert anon_client.get("/api/areas").status_code == 200
+    with anon_client.websocket_connect("/ws") as ws:
+        ws.receive_text()
+
+
+def test_wallboard_socket_never_carries_plc_addressing(client, anon_client):
+    _seed_plc_and_tag(client)
+    with anon_client.websocket_connect("/ws") as ws:
+        frame = ws.receive_text()
+    assert _plc_payload()["ip"] not in frame
+    assert '"offset"' not in frame and '"ip"' not in frame
+
+
+# --- tokens with non-ASCII characters ---------------------------------
+
+def test_non_ascii_token_is_rejected_not_a_server_error(anon_client):
+    resp = anon_client.get("/api/auth/check", headers={"X-Admin-Token": "hasło".encode("utf-8")})
+    assert resp.status_code == 401
 
 
 # --- POST /api/plcs ----------------------------------------------------
@@ -213,6 +234,21 @@ def test_create_app_without_admin_token_anywhere_raises(monkeypatch):
         create_app(database_url="sqlite:///:memory:")
 
 
+def test_create_app_rejects_a_guessably_short_token_without_echoing_it():
+    from app.main import create_app
+
+    with pytest.raises(RuntimeError, match="ADMIN_API_TOKEN.*16") as exc:
+        create_app(database_url="sqlite:///:memory:", admin_token="krotki-token-15")
+
+    assert "krotki-token-15" not in str(exc.value)
+
+
+def test_create_app_accepts_a_token_of_the_minimum_length():
+    from app.main import create_app
+
+    assert create_app(database_url="sqlite:///:memory:", admin_token="x" * 16)
+
+
 # --- HIGH #B4: repeated failed admin-token attempts are rate limited ------
 
 def test_sixth_consecutive_bad_token_post_returns_429_with_retry_after(anon_client):
@@ -251,12 +287,10 @@ def test_valid_token_right_after_five_failures_still_succeeds_and_clears_count(a
         assert resp.status_code == 401
 
 
-def test_get_and_ws_routes_are_unaffected_by_any_number_of_failed_post_attempts(anon_client):
+def test_wallboard_socket_is_unaffected_by_failed_auth_attempts(anon_client):
     for _ in range(20):
         anon_client.post("/api/plcs", json=_plc_payload(), headers={"X-Admin-Token": "wrong"})
 
-    assert anon_client.get("/api/plcs").status_code == 200
-    assert anon_client.get("/status").status_code == 200
     with anon_client.websocket_connect("/ws"):
         pass
 

@@ -16,12 +16,12 @@ from app.api.deps import (
 )
 from app.db.models import Plc
 from app.db.schemas import PlcCreate, PlcRead, PlcUpdate, ProbeRequest
+from app.domain.areas import METRIC_TO_AREA
 from app.plc.probe import ProbeConnectError, ProbeReadError, probe_tag_value
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/plcs", tags=["plcs"])
-_write_protected = [Depends(require_admin_token)]
+router = APIRouter(prefix="/api/plcs", tags=["plcs"], dependencies=[Depends(require_admin_token)])
 
 
 def _get_or_404(db: Session, plc_id: int) -> Plc:
@@ -29,6 +29,22 @@ def _get_or_404(db: Session, plc_id: int) -> Plc:
     if plc is None:
         raise HTTPException(status_code=404, detail=f"Nie znaleziono sterownika PLC {plc_id}.")
     return plc
+
+
+def _assert_tags_fit_area(plc: Plc, area_id: str) -> None:
+    """Moving a PLC to another area must not strand its tags on metrics of
+    the old one: their readings would vanish from the wallboard, and a
+    backup exported afterwards could not be restored."""
+    misfits = sorted(t.metric_id for t in plc.tags if METRIC_TO_AREA.get(t.metric_id, area_id) != area_id)
+    if misfits:
+        shown = ", ".join(misfits[:5]) + ("…" if len(misfits) > 5 else "")
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Nie można przenieść sterownika do obszaru {area_id!r}: zmienne przypisane do metryk "
+                f"innego obszaru ({len(misfits)}): {shown}. Najpierw usuń te zmienne lub zmień ich metryki."
+            ),
+        )
 
 
 @router.get("", response_model=list[PlcRead])
@@ -41,7 +57,7 @@ def get_plc(plc_id: int, db: Session = Depends(get_db)):
     return _get_or_404(db, plc_id)
 
 
-@router.post("", response_model=PlcRead, status_code=201, dependencies=_write_protected)
+@router.post("", response_model=PlcRead, status_code=201)
 def create_plc(payload: PlcCreate, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     plc = Plc(**payload.model_dump())
     db.add(plc)
@@ -51,11 +67,13 @@ def create_plc(payload: PlcCreate, request: Request, background_tasks: Backgroun
     return plc
 
 
-@router.put("/{plc_id}", response_model=PlcRead, dependencies=_write_protected)
+@router.put("/{plc_id}", response_model=PlcRead)
 def update_plc(
     plc_id: int, payload: PlcUpdate, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)
 ):
     plc = _get_or_404(db, plc_id)
+    if payload.area_id != plc.area_id:
+        _assert_tags_fit_area(plc, payload.area_id)
     for field, value in payload.model_dump().items():
         setattr(plc, field, value)
     db.commit()
@@ -64,7 +82,7 @@ def update_plc(
     return plc
 
 
-@router.delete("/{plc_id}", status_code=204, dependencies=_write_protected)
+@router.delete("/{plc_id}", status_code=204)
 def delete_plc(plc_id: int, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     plc = _get_or_404(db, plc_id)
     db.delete(plc)
@@ -72,7 +90,7 @@ def delete_plc(plc_id: int, request: Request, background_tasks: BackgroundTasks,
     schedule_supervisor_reload(request, background_tasks)
 
 
-@router.post("/{plc_id}/probe", dependencies=_write_protected)
+@router.post("/{plc_id}/probe")
 def probe_plc_address(
     plc_id: int,
     payload: ProbeRequest,

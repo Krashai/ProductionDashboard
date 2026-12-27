@@ -17,14 +17,14 @@ from app.db.alarm_rule_lock import THRESHOLD_BIT_ALARM_LOCK
 from app.db.alarm_schemas import (
     AlarmConfig,
     AlarmConfigRead,
-    BitConfig,
+    BitConfigRead,
     BoolAlarmConfig,
-    ThresholdConfig,
+    ThresholdConfigRead,
 )
 from app.db.models import BitAlarmRule, BoolAlarmRule, Tag, ThresholdRule
 from app.domain.alarm_kinds import AWARIA_METRIC_IDS, rule_incompatibility
 
-router = APIRouter(tags=["alarm-config"])
+router = APIRouter(tags=["alarm-config"], dependencies=[Depends(require_admin_token)])
 
 
 def _get_tag_or_404(db: Session, tag_id: int) -> Tag:
@@ -40,7 +40,7 @@ def read_alarm_config(tag: Tag) -> AlarmConfigRead:
         return AlarmConfigRead(
             tag_id=tag.id,
             kind="threshold",
-            threshold=ThresholdConfig(min=r.min, max=r.max, hysteresis=r.hysteresis, delay_s=r.delay_s),
+            threshold=ThresholdConfigRead(min=r.min, max=r.max, hysteresis=r.hysteresis, delay_s=r.delay_s),
         )
     if tag.bool_alarm_rule is not None:
         r = tag.bool_alarm_rule
@@ -54,7 +54,7 @@ def read_alarm_config(tag: Tag) -> AlarmConfigRead:
         return AlarmConfigRead(
             tag_id=tag.id,
             kind="bits",
-            bits=[BitConfig(bit_index=r.bit_index, description=r.description) for r in bits],
+            bits=[BitConfigRead(bit_index=r.bit_index, description=r.description) for r in bits],
         )
     if tag.metric_id in AWARIA_METRIC_IDS and tag.type == "BOOL":
         return AlarmConfigRead(tag_id=tag.id, kind="bool", implicit=True, bool_alarm=BoolAlarmConfig())
@@ -90,11 +90,7 @@ def get_alarm_config(tag_id: int, db: Session = Depends(get_db)):
     return read_alarm_config(_get_tag_or_404(db, tag_id))
 
 
-@router.put(
-    "/api/tags/{tag_id}/alarm",
-    response_model=AlarmConfigRead,
-    dependencies=[Depends(require_admin_token)],
-)
+@router.put("/api/tags/{tag_id}/alarm", response_model=AlarmConfigRead)
 def put_alarm_config(tag_id: int, config: AlarmConfig, db: Session = Depends(get_db)):
     with THRESHOLD_BIT_ALARM_LOCK:
         tag = _get_tag_or_404(db, tag_id)
