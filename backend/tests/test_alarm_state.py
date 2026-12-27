@@ -66,3 +66,76 @@ def test_forget_drops_state_of_deleted_tags():
 
     assert tracker.is_active(1) is False
     assert tracker.is_active(2) is True
+
+
+# --- hold(): no reading this tick ------------------------------------------
+
+def test_active_alarm_and_its_description_survive_a_short_gap():
+    clock = Clock()
+    tracker = AlarmTracker(clock=clock, hold_s=120)
+    tracker.step(1, True, delay_s=0, description="Przegrzanie")
+
+    assert tracker.hold(1) == (True, "Przegrzanie")
+    clock.now += 119
+    assert tracker.hold(1) == (True, "Przegrzanie")
+
+
+def test_alarm_is_released_once_the_gap_outlasts_the_hold():
+    clock = Clock()
+    tracker = AlarmTracker(clock=clock, hold_s=120)
+    tracker.step(1, True, delay_s=0)
+    tracker.hold(1)
+    clock.now += 120
+
+    assert tracker.hold(1) == (False, None)
+    assert tracker.is_active(1) is False
+
+
+def test_repeated_short_gaps_each_get_the_full_hold():
+    clock = Clock()
+    tracker = AlarmTracker(clock=clock, hold_s=120)
+    for _ in range(3):
+        tracker.step(1, True, delay_s=0)
+        tracker.hold(1)
+        clock.now += 100
+        assert tracker.hold(1)[0] is True
+
+
+def test_pending_delay_is_paused_not_restarted_by_a_gap():
+    clock = Clock()
+    tracker = AlarmTracker(clock=clock, hold_s=120)
+    tracker.step(1, True, delay_s=300)
+    clock.now += 200
+    tracker.hold(1)
+    clock.now += 10
+    assert tracker.step(1, True, delay_s=300) is False  # 200 s seen so far
+    clock.now += 99
+    assert tracker.step(1, True, delay_s=300) is False
+    clock.now += 1
+    assert tracker.step(1, True, delay_s=300) is True
+
+
+def test_pending_delay_starts_over_after_a_long_gap():
+    clock = Clock()
+    tracker = AlarmTracker(clock=clock, hold_s=120)
+    tracker.step(1, True, delay_s=300)
+    clock.now += 299
+    tracker.hold(1)
+    clock.now += 121
+    assert tracker.step(1, True, delay_s=300) is False
+    clock.now += 299
+    assert tracker.step(1, True, delay_s=300) is False
+
+
+def test_hold_without_commit_does_not_start_the_gap():
+    clock = Clock()
+    tracker = AlarmTracker(clock=clock, hold_s=120)
+    tracker.step(1, True, delay_s=0)
+
+    assert tracker.hold(1, commit=False) == (True, None)
+    clock.now += 500
+    assert tracker.hold(1) == (True, None)  # the gap starts only now
+
+
+def test_hold_of_an_unknown_tag_is_no_alarm():
+    assert AlarmTracker(clock=Clock()).hold(1) == (False, None)

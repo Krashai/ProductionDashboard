@@ -236,3 +236,22 @@ def test_create_tag_rejects_negative_offset(client):
     plc = _plc(client)
     resp = client.post("/api/tags", json=_tag_payload(plc["id"], offset=-1))
     assert resp.status_code == 422
+
+
+def test_text_tag_cannot_be_assigned_to_a_wallboard_metric(client):
+    """Wallboard metrics are numbers; a STRING there can never be shown."""
+    plc = _plc(client, area_id="energia-elektryczna")
+    payload = _tag_payload(plc["id"], type="STRING", metric_id="trafostacja-1-active")
+
+    created = client.post("/api/tags", json=payload)
+    assert created.status_code == 409
+    assert "STRING" in created.json()["detail"]
+
+    tag = client.post("/api/tags", json={**payload, "type": "REAL"}).json()
+    assert client.put(f"/api/tags/{tag['id']}", json=payload).status_code == 409
+
+
+def test_text_tag_is_allowed_as_a_diagnostic_tag(client):
+    plc = _plc(client)
+    payload = _tag_payload(plc["id"], type="STRING", metric_id="chlodnia-1-diag-opis")
+    assert client.post("/api/tags", json=payload).status_code == 201

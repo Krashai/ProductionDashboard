@@ -42,6 +42,8 @@ import threading
 import time
 from typing import Any, Callable
 
+from snap7.error import S7PacketLostError, S7ProtocolError, S7StalePacketError
+
 from app.plc.decode import decode_tag_value
 from app.plc.live_store import LiveStore
 
@@ -132,6 +134,16 @@ def _tag_width(tag: dict) -> int:
     return _FIXED_TYPE_WIDTHS.get(tag_type, 4)
 
 
+def _is_refused_address(exc: Exception) -> bool:
+    """True when the PLC answered but refused this read (missing DB, offset
+    past the end of the block), i.e. the link itself is fine. Connection and
+    timeout errors are not S7ProtocolErrors; stale/lost packets are, but mean
+    requests and answers are out of step, which only a reconnect fixes."""
+    return isinstance(exc, S7ProtocolError) and not isinstance(
+        exc, (S7StalePacketError, S7PacketLostError)
+    )
+
+
 def _default_client_factory() -> Any:
     # Imported lazily so importing this module never requires a working
     # libsnap7.so to be present (e.g. in the test environment).
@@ -158,6 +170,11 @@ class PLCWorker(threading.Thread):
         self.probe = probe
         self.running = True
         self.client = client_factory()
+        # What was last logged, so that only changes are: a PLC that stays
+        # unreachable for a week must not write a traceback every second to
+        # the Raspberry Pi's SD card.
+        self._logged_error: str | None = None
+        self._logged_bad_tags: set[str] = set()
 
     def _connect_if_needed(self) -> None:
         if self.client.get_connected():
@@ -194,29 +211,85 @@ class PLCWorker(threading.Thread):
         return grouped
 
     def _read_all_tags(self) -> dict[str, Any]:
+        """Read every tag, one db_read per DB. If the PLC refuses a block
+        read, that DB alone is retried tag by tag, so one bad address costs
+        one tag instead of the whole PLC. Raises when the connection fails,
+        or when the PLC refused every single read."""
         values: dict[str, Any] = {}
+        refusal: Exception | None = None
+        any_read_ok = False
         for db_num, tags in self._tags_by_db().items():
-            max_offset = max(t["offset"] + _tag_width(t) for t in tags)
-            raw = self.client.db_read(db_num, 0, max_offset)
-            for tag in tags:
-                try:
-                    value = decode_tag_value(
-                        raw, tag["offset"], tag["type"], tag.get("bit", 0)
-                    )
-                except Exception:
-                    # One misconfigured tag (bad offset/type) must not
-                    # take the rest of the cycle's valid tags down with
-                    # it — log with full context and keep going.
-                    logger.exception(
-                        "PLCWorker %s: decode error for tag %r (type=%r offset=%s)",
-                        self.plc["id"],
-                        tag["name"],
-                        tag["type"],
-                        tag["offset"],
-                    )
-                    continue
-                values[tag["name"]] = value
+            try:
+                size = max(t["offset"] + _tag_width(t) for t in tags)
+                blocks = [(self.client.db_read(db_num, 0, size), 0, tags)]
+            except Exception as exc:
+                if not _is_refused_address(exc):
+                    raise
+                refusal = exc
+                blocks = self._read_tags_one_by_one(db_num, tags)
+            for raw, start, block_tags in blocks:
+                any_read_ok = True
+                for tag in block_tags:
+                    self._decode_into(values, raw, start, tag)
+        if refusal is not None and not any_read_ok:
+            raise refusal
         return values
+
+    def _read_tags_one_by_one(
+        self, db_num: int, tags: list[dict]
+    ) -> list[tuple[bytearray, int, list[dict]]]:
+        blocks = []
+        for tag in tags:
+            try:
+                raw = self.client.db_read(db_num, tag["offset"], _tag_width(tag))
+            except Exception as exc:
+                if not _is_refused_address(exc):
+                    raise
+                self._note_bad_tag(tag, exc)
+                continue
+            blocks.append((raw, tag["offset"], [tag]))
+        return blocks
+
+    def _decode_into(self, values: dict[str, Any], raw: bytearray, start: int, tag: dict) -> None:
+        """Decode `tag` out of `raw` (which begins at DB offset `start`).
+        One undecodable tag must not take the cycle's valid tags with it."""
+        try:
+            values[tag["name"]] = decode_tag_value(
+                raw, tag["offset"] - start, tag["type"], tag.get("bit", 0)
+            )
+        except Exception as exc:
+            self._note_bad_tag(tag, exc)
+            return
+        if tag["name"] in self._logged_bad_tags:
+            self._logged_bad_tags.discard(tag["name"])
+            logger.warning("PLCWorker %s: tag %r is readable again", self.plc["id"], tag["name"])
+
+    def _note_bad_tag(self, tag: dict, exc: Exception) -> None:
+        if tag["name"] in self._logged_bad_tags:
+            return
+        self._logged_bad_tags.add(tag["name"])
+        logger.error(
+            "PLCWorker %s: cannot read tag %r (type=%r db=%s offset=%s): %s: %s "
+            "(further failures are not logged until it recovers)",
+            self.plc["id"], tag["name"], tag["type"], tag["db"], tag["offset"],
+            type(exc).__name__, exc,
+        )
+
+    def _note_state(self, error: str | None) -> None:
+        """Log a change of connection state. Call from an ``except`` block
+        when `error` is set, so the traceback is attached."""
+        if error == self._logged_error:
+            return
+        self._logged_error = error
+        if error is None:
+            # WARNING, not INFO: uvicorn leaves the root logger at its
+            # default level, which would hide the recovery.
+            logger.warning("PLCWorker %s: back online", self.plc["id"])
+        else:
+            logger.exception(
+                "PLCWorker %s: %s (ip=%s; further failures are not logged until this changes)",
+                self.plc["id"], error, self.plc.get("ip"),
+            )
 
     def run_once(self) -> None:
         """Execute a single connect+read+publish cycle. Never raises —
@@ -227,7 +300,8 @@ class PLCWorker(threading.Thread):
         MEDIUM #B3/B5: only a short, generic error code ever reaches
         LiveStore (and therefore /status and /ws) — the real exception
         (which could contain internal hostnames/paths) is logged via
-        ``logger.exception`` with full context instead.
+        ``logger.exception`` with full context instead, once per change
+        of state (see ``_note_state``).
 
         HIGH #B1: every LiveStore write is guarded by ``self.running`` —
         a thread that has already been told to stop() must never write
@@ -237,13 +311,9 @@ class PLCWorker(threading.Thread):
         try:
             self._connect_if_needed()
         except Exception:
-            logger.exception(
-                "PLCWorker %s: connect failed (ip=%s)",
-                self.plc["id"],
-                self.plc.get("ip"),
-            )
             if not self.running:
                 return
+            self._note_state("connect_failed")
             self.live_store.update_plc(
                 plc_id=self.plc["id"], online=False, tag_values={}, error="connect_failed"
             )
@@ -252,7 +322,8 @@ class PLCWorker(threading.Thread):
         try:
             values = self._read_all_tags()
         except Exception:
-            logger.exception("PLCWorker %s: read cycle failed", self.plc["id"])
+            if self.running:
+                self._note_state("read_failed")
             try:
                 self.client.disconnect()
             except Exception:
@@ -266,6 +337,7 @@ class PLCWorker(threading.Thread):
 
         if not self.running:
             return
+        self._note_state(None)
         self.live_store.update_plc(
             plc_id=self.plc["id"], online=True, tag_values=values, error=None
         )

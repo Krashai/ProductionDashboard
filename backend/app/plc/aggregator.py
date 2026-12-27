@@ -46,9 +46,10 @@ def _scale_metric_value(metric_id: str, value: Any) -> Any:
     (currently just the 6 power metrics: raw Watts/VA -> kW/kVA).
 
     A None reading (tag not configured / PLC offline) is always passed
-    through unchanged — never coerce a missing value into 0.0.
+    through unchanged — never coerce a missing value into 0.0. So is text
+    from a STRING tag, which cannot be scaled.
     """
-    if value is None or metric_id not in _POWER_METRIC_IDS:
+    if not isinstance(value, (int, float)) or metric_id not in _POWER_METRIC_IDS:
         return value
     return value / _POWER_SCALE_FACTOR
 
@@ -109,19 +110,23 @@ def evaluate_tag_alarms(
     for rule in bit_alarm_rules:
         bits_by_tag.setdefault(rule["tag_id"], []).append(rule)
 
-    def debounce(tag_id: int, raw: bool, delay_s: float) -> bool:
+    def debounce(tag_id: int, raw: bool, delay_s: float, description: str | None = None) -> bool:
         if tracker is None:
             return raw
-        return tracker.step(tag_id, raw, delay_s or 0.0, commit=commit)
+        return tracker.step(tag_id, raw, delay_s or 0.0, commit=commit, description=description)
+
+    def hold(tag_id: int) -> tuple[bool, str | None]:
+        return tracker.hold(tag_id, commit=commit) if tracker else (False, None)
 
     results: dict[int, tuple[bool, str | None]] = {}
     for tag in tags:
         tag_id = tag["id"]
-        value = _scale_metric_value(tag["metric_id"], _tag_value(tag, live_snapshot))
+        value = None
         try:
+            value = tag_display_value(tag, live_snapshot)
             results[tag_id] = _evaluate_one(
                 tag, value, threshold_by_tag.get(tag_id), bool_by_tag.get(tag_id),
-                bits_by_tag.get(tag_id, []), tracker, debounce,
+                bits_by_tag.get(tag_id, []), tracker, debounce, hold,
             )
         except Exception:
             # A rule that cannot be evaluated against this tag's value —
@@ -134,48 +139,53 @@ def evaluate_tag_alarms(
             # rule degrades to "no alarm" for that tag alone; every other
             # tag and area still broadcasts normally. Logged with full
             # context, never silent — see the error-handling rule in
-            # app.plc.decode's module docstring.
-            logger.exception(
-                "Alarm rule evaluation failed for tag %r (id=%s, metric_id=%r, "
-                "value_type=%s) — degrading this tag to 'no alarm'",
-                tag["name"],
-                tag_id,
-                tag["metric_id"],
-                type(value).__name__,
-            )
+            # app.plc.decode's module docstring. Once per tag when there is
+            # a tracker: this runs every second.
+            if tracker is None or tracker.first_rule_failure(tag_id):
+                logger.exception(
+                    "Alarm rule evaluation failed for tag %r (id=%s, metric_id=%r, "
+                    "value_type=%s) — degrading this tag to 'no alarm'",
+                    tag["name"],
+                    tag_id,
+                    tag["metric_id"],
+                    type(value).__name__,
+                )
             results[tag_id] = (False, None)
     return results
 
 
-def _evaluate_one(tag, value, threshold_rule, bool_rule, bit_rules, tracker, debounce):
+def _evaluate_one(tag, value, threshold_rule, bool_rule, bit_rules, tracker, debounce, hold):
     tag_id = tag["id"]
     if bool_rule is None and not threshold_rule and not bit_rules:
         if tag["metric_id"] in AWARIA_METRIC_IDS and tag.get("type", "BOOL") == "BOOL":
             bool_rule = _IMPLICIT_AWARIA_RULE
 
-    if value is None:
-        # PLC offline / tag not polled: not a fault reading, and any
-        # pending delay or active state starts over once data returns.
-        debounce(tag_id, False, 0.0)
+    if threshold_rule is None and bool_rule is None and not bit_rules:
+        debounce(tag_id, False, 0.0)  # forget the alarm of a removed rule
         return False, None
+
+    if value is None:
+        # PLC offline / tag not polled: neither a fault reading nor an
+        # all-clear, so the last known alarm state is held for a while.
+        return hold(tag_id)
 
     if threshold_rule is not None:
         was_active = tracker.is_active(tag_id) if tracker else False
         raw = _threshold_breached(value, threshold_rule, was_active)
-        alarm = debounce(tag_id, raw, threshold_rule.get("delay_s") or 0.0)
-        return (True, _format_range(threshold_rule.get("min"), threshold_rule.get("max"))) if alarm else (False, None)
+        description = _format_range(threshold_rule.get("min"), threshold_rule.get("max"))
+        alarm = debounce(tag_id, raw, threshold_rule.get("delay_s") or 0.0, description)
+        return (True, description) if alarm else (False, None)
 
     if bool_rule is not None:
         raw = int(value) == int(bool_rule["active_value"])
-        alarm = debounce(tag_id, raw, bool_rule.get("delay_s") or 0.0)
-        return (True, bool_rule.get("description") or None) if alarm else (False, None)
+        description = bool_rule.get("description") or None
+        alarm = debounce(tag_id, raw, bool_rule.get("delay_s") or 0.0, description)
+        return (True, description) if alarm else (False, None)
 
-    if bit_rules:
-        descriptions = _active_bit_descriptions(value, bit_rules)
-        alarm = debounce(tag_id, bool(descriptions), 0.0)
-        return (True, "; ".join(descriptions)) if alarm else (False, None)
-
-    return False, None
+    descriptions = _active_bit_descriptions(value, bit_rules)
+    description = "; ".join(descriptions)
+    alarm = debounce(tag_id, bool(descriptions), 0.0, description)
+    return (True, description) if alarm else (False, None)
 
 
 def build_area_payload(
@@ -247,7 +257,9 @@ def build_area_payload(
             online = False
             if tag is not None:
                 online = bool(live_snapshot.get(tag["plc_id"], {}).get("online", False))
-                value = _scale_metric_value(metric_id, _tag_value(tag, live_snapshot))
+                value = tag_display_value(tag, live_snapshot)
+                if not isinstance(value, (int, float)):
+                    value = None  # wire contract: a number or null, never text
                 alarm, alarm_description = _tag_alarm(tag)
 
             metrics[metric_id] = {

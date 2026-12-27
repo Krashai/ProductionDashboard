@@ -3,6 +3,8 @@ Tested with fake WebSocket doubles (no real network), including the
 gateway's own documented fix: a socket that raises during broadcast must
 be pruned from active_connections, not just skipped for that message.
 """
+import asyncio
+
 import pytest
 
 from app.api.websocket import ConnectionManager
@@ -76,3 +78,33 @@ def test_disconnect_is_idempotent():
     manager.disconnect(ws)  # second call must not raise
 
     assert ws not in manager.active_connections
+
+
+class HungWebSocket(FakeWebSocket):
+    """A client whose TCP window is full: sends (and the close) never finish."""
+
+    def __init__(self):
+        super().__init__()
+        self.close_attempted = False
+
+    async def send_json(self, message: dict):
+        await asyncio.Event().wait()
+
+    async def close(self, code: int = 1000):
+        self.close_attempted = True
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_hung_client_is_dropped_and_does_not_hold_up_the_others():
+    manager = ConnectionManager(send_timeout_s=0.05)
+    good, hung = FakeWebSocket(), HungWebSocket()
+    await manager.connect(good)
+    await manager.connect(hung)
+
+    await asyncio.wait_for(manager.broadcast({"n": 1}), timeout=1.0)
+    await asyncio.wait_for(manager.broadcast({"n": 2}), timeout=1.0)
+
+    assert good.sent == [{"n": 1}, {"n": 2}]
+    assert manager.active_connections == [good]
+    assert hung.close_attempted is True
