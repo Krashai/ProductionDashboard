@@ -2,7 +2,7 @@
 // na żywo (co LIVE_INTERVAL_MS z /api/live). Widoki rejestrują "live
 // updatery", które poprawiają komórki w miejscu — przebudowa widoku co 2 s
 // gubiłaby fokus i przewinięcie.
-import { api } from './api.js';
+import { api, getToken } from './api.js';
 
 const LIVE_INTERVAL_MS = 2000;
 
@@ -48,7 +48,8 @@ export async function reloadConfig() {
   configListeners.forEach((fn) => fn());
 }
 
-async function pollLive() {
+export async function pollLive() {
+  if (!getToken()) return; // wylogowano — ekran logowania czeka na token
   try {
     store.live = await api('/api/live');
     store.liveOk = true;

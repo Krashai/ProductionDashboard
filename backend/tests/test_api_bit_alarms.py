@@ -1,3 +1,8 @@
+import pytest
+
+from app.db.models import BitAlarmRule
+
+
 def _plc(client):
     payload = dict(
         name="Chłodnia 1", area_id="chlodnia-1", ip="10.10.0.10",
@@ -121,3 +126,42 @@ def test_list_bit_alarms(client):
 
     assert resp.status_code == 200
     assert len(resp.json()) == 1
+
+
+# --- same rules as the alarm editor (PUT /api/tags/{id}/alarm) ---------------
+
+def test_description_too_long_for_the_alarm_editor_is_rejected(client):
+    tag = _tag(client, _plc(client)["id"])
+    rule = client.post("/api/bit-alarms", json={"tag_id": tag["id"], "bit_index": 0, "description": "x" * 200}).json()
+
+    too_long = {"tag_id": tag["id"], "bit_index": 1, "description": "x" * 201}
+    assert client.post("/api/bit-alarms", json=too_long).status_code == 422
+    assert client.put(f"/api/bit-alarms/{rule['id']}", json={"description": "x" * 201}).status_code == 422
+
+
+@pytest.mark.parametrize("change", [{"bit_index": None}, {"description": None}])
+def test_update_rejects_null_fields(client, change):
+    tag = _tag(client, _plc(client)["id"])
+    rule = client.post("/api/bit-alarms", json={"tag_id": tag["id"], "bit_index": 3, "description": "x"}).json()
+
+    assert client.put(f"/api/bit-alarms/{rule['id']}", json=change).status_code == 422
+
+
+def test_update_of_the_description_keeps_the_bit(client):
+    tag = _tag(client, _plc(client)["id"])
+    rule = client.post("/api/bit-alarms", json={"tag_id": tag["id"], "bit_index": 3, "description": "x"}).json()
+
+    resp = client.put(f"/api/bit-alarms/{rule['id']}", json={"description": "y"})
+
+    assert resp.json() == {**rule, "description": "y"}
+
+
+def test_long_description_saved_by_an_older_version_stays_readable(client, app):
+    tag = _tag(client, _plc(client)["id"])
+    with app.state.session_local() as db:
+        db.add(BitAlarmRule(tag_id=tag["id"], bit_index=0, description="x" * 300))
+        db.commit()
+
+    assert client.get("/api/alarm-configs").json()[0]["bits"][0]["description"] == "x" * 300
+    assert client.get("/api/bit-alarms").status_code == 200
+    assert client.get("/api/config/export").status_code == 200

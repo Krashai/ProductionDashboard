@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import ipaddress
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, FiniteFloat, field_validator
 
+from app.db.alarm_schemas import BitConfig, ThresholdConfig
 from app.domain.areas import AREA_IDS
 from app.plc.decode import SUPPORTED_TAG_TYPES
 
@@ -129,56 +130,52 @@ class TagRead(TagBase):
     model_config = {"from_attributes": True}
 
 
-class ThresholdRuleBase(BaseModel):
+# Rules written through the per-kind endpoints obey exactly the same limits as
+# the alarm editor (app.db.alarm_schemas), so the *Create schemas extend its
+# models. The *Read schemas carry no limits on purpose: a rule stored before a
+# limit existed must stay readable so that it can be corrected.
+class ThresholdRuleCreate(ThresholdConfig):
     tag_id: int
-    min: float | None = None
-    max: float | None = None
-    hysteresis: float = Field(default=0.0, ge=0)
-    delay_s: float = Field(default=0.0, ge=0, le=3600)
-
-    @field_validator("max")
-    @classmethod
-    def _max_gte_min(cls, max_value, info):
-        min_value = info.data.get("min")
-        if min_value is not None and max_value is not None and max_value < min_value:
-            raise ValueError("max must be greater than or equal to min")
-        return max_value
-
-
-class ThresholdRuleCreate(ThresholdRuleBase):
-    pass
 
 
 class ThresholdRuleUpdate(BaseModel):
-    min: float | None = None
-    max: float | None = None
-    hysteresis: float | None = Field(default=None, ge=0)
-    delay_s: float | None = Field(default=None, ge=0, le=3600)
+    """Only the fields a client sends are applied; the router validates the
+    merged result with ThresholdConfig. hysteresis/delay_s have a default
+    solely so they can be omitted, and an explicit null is rejected."""
+
+    min: FiniteFloat | None = None
+    max: FiniteFloat | None = None
+    hysteresis: FiniteFloat = 0.0
+    delay_s: FiniteFloat = 0.0
 
 
-class ThresholdRuleRead(ThresholdRuleBase):
+class ThresholdRuleRead(BaseModel):
     id: int
+    tag_id: int
+    min: float | None
+    max: float | None
+    hysteresis: float
+    delay_s: float
 
     model_config = {"from_attributes": True}
 
 
-class BitAlarmRuleBase(BaseModel):
+class BitAlarmRuleCreate(BitConfig):
     tag_id: int
-    bit_index: int = Field(ge=0, le=31)
-    description: str = Field(min_length=1)
-
-
-class BitAlarmRuleCreate(BitAlarmRuleBase):
-    pass
 
 
 class BitAlarmRuleUpdate(BaseModel):
-    bit_index: int | None = Field(default=None, ge=0, le=31)
-    description: str | None = Field(default=None, min_length=1)
+    """Only the fields a client sends are applied (see ThresholdRuleUpdate)."""
+
+    bit_index: int = Field(default=0, ge=0, le=31)
+    description: str = Field(default="", min_length=1, max_length=200)
 
 
-class BitAlarmRuleRead(BitAlarmRuleBase):
+class BitAlarmRuleRead(BaseModel):
     id: int
+    tag_id: int
+    bit_index: int
+    description: str
 
     model_config = {"from_attributes": True}
 

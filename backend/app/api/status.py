@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_live_store
+from app.api.deps import get_db, get_live_store, require_admin_token
 from app.db.config_loader import load_all
 from app.plc.aggregator import build_area_payload
 
-router = APIRouter(tags=["status"])
+router = APIRouter(tags=["status"], dependencies=[Depends(require_admin_token)])
 
 
 @router.get("/status")

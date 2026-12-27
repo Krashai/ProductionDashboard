@@ -77,7 +77,8 @@ cp .env.example .env
 
 Wygeneruj token administracyjny i wklej go do `backend/.env`
 (`ADMIN_API_TOKEN=...`) — bez niego `docker compose up` odmówi startu (to
-celowe zabezpieczenie, patrz komentarz w `docker-compose.yml`):
+celowe zabezpieczenie, patrz komentarz w `docker-compose.yml`). Token musi mieć
+co najmniej 16 znaków, z krótszym backend nie wystartuje:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -91,7 +92,7 @@ docker compose up -d --build
 
 Backend wystawia:
 - panel administracyjny (dodawanie PLC/tagów): `http://<ip-pi>:8001/`
-- status/REST API: `http://<ip-pi>:8001/status`
+- status/REST API: `http://<ip-pi>:8001/status` (wymaga nagłówka `X-Admin-Token`)
 - WebSocket z danymi na żywo: `ws://<ip-pi>:8001/ws`
 
 Dane (SQLite z konfiguracją PLC/tagów) trzymane są w wolumenie Dockera
@@ -158,10 +159,10 @@ skonfiguruj autostart przeglądarki standardowym mechanizmem Raspberry Pi OS
 Na Pi:
 
 ```bash
-curl -sS http://localhost:8001/status                                              # dane z backendu (JSON)
+curl -sS -H "X-Admin-Token: $(grep '^ADMIN_API_TOKEN=' backend/.env | cut -d= -f2-)" http://localhost:8001/status   # dane z backendu (JSON), z katalogu repo
 curl -sS -o /dev/null -w '%{http_code}\n' http://localhost:3002/infrastructure       # 200
 curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://localhost:3002/     # 307 .../infrastructure
-docker exec dashboard-frontend wget -qO- http://dashboard-plc-backend:8001/status | head -c 80   # frontend widzi backend
+docker exec dashboard-frontend wget -qO- http://dashboard-plc-backend:8001/api/areas | head -c 80   # frontend widzi backend
 ```
 
 Następnie otwórz wallboard z obu sieci: `http://10.10.0.244:3002/`
@@ -179,3 +180,8 @@ cd .. && docker compose up -d --build
 
 Wolumen `dashboard_plc_data` (konfiguracja PLC/tagów) nie jest ruszany przez
 przebudowę obrazu.
+
+> **Przed aktualizacją:** sprawdź, czy `ADMIN_API_TOKEN` w `backend/.env` ma co
+> najmniej 16 znaków. Z krótszym tokenem nowy backend nie wystartuje, a
+> wallboard nie dostanie danych. Skrypty lub monitoring czytające `/status` albo
+> `/api/...` muszą teraz wysyłać nagłówek `X-Admin-Token`.

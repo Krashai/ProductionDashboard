@@ -13,8 +13,7 @@ from app.db.models import BitAlarmRule, BoolAlarmRule, Tag, ThresholdRule
 from app.domain.alarm_kinds import rule_incompatibility
 from app.db.schemas import BitAlarmRuleCreate, BitAlarmRuleRead, BitAlarmRuleUpdate
 
-router = APIRouter(prefix="/api/bit-alarms", tags=["bit-alarms"])
-_write_protected = [Depends(require_admin_token)]
+router = APIRouter(prefix="/api/bit-alarms", tags=["bit-alarms"], dependencies=[Depends(require_admin_token)])
 
 
 def _get_or_404(db: Session, rule_id: int) -> BitAlarmRule:
@@ -57,7 +56,7 @@ def get_bit_alarm(rule_id: int, db: Session = Depends(get_db)):
     return _get_or_404(db, rule_id)
 
 
-@router.post("", response_model=BitAlarmRuleRead, status_code=201, dependencies=_write_protected)
+@router.post("", response_model=BitAlarmRuleRead, status_code=201)
 def create_bit_alarm(payload: BitAlarmRuleCreate, db: Session = Depends(get_db)):
     # See app.db.alarm_rule_lock docstring: closes the TOCTOU window
     # between the "no threshold yet" check and the INSERT.
@@ -77,16 +76,17 @@ def create_bit_alarm(payload: BitAlarmRuleCreate, db: Session = Depends(get_db))
     return rule
 
 
-@router.put("/{rule_id}", response_model=BitAlarmRuleRead, dependencies=_write_protected)
+@router.put("/{rule_id}", response_model=BitAlarmRuleRead)
 def update_bit_alarm(
     rule_id: int, payload: BitAlarmRuleUpdate, db: Session = Depends(get_db)
 ):
     rule = _get_or_404(db, rule_id)
-    if payload.bit_index is not None:
-        reason = rule_incompatibility("bits", rule.tag.type, payload.bit_index)
+    changes = payload.model_dump(exclude_unset=True)
+    if "bit_index" in changes:
+        reason = rule_incompatibility("bits", rule.tag.type, changes["bit_index"])
         if reason:
             raise HTTPException(status_code=409, detail=reason)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    for field, value in changes.items():
         setattr(rule, field, value)
     try:
         db.commit()
@@ -97,7 +97,7 @@ def update_bit_alarm(
     return rule
 
 
-@router.delete("/{rule_id}", status_code=204, dependencies=_write_protected)
+@router.delete("/{rule_id}", status_code=204)
 def delete_bit_alarm(rule_id: int, db: Session = Depends(get_db)):
     rule = _get_or_404(db, rule_id)
     db.delete(rule)

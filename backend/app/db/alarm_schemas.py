@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 AlarmKind = Literal["none", "threshold", "bool", "bits"]
 
 
 class ThresholdConfig(BaseModel):
-    min: float | None = None
-    max: float | None = None
-    hysteresis: float = Field(default=0.0, ge=0)
-    delay_s: float = Field(default=0.0, ge=0, le=3600)
+    min: FiniteFloat | None = None
+    max: FiniteFloat | None = None
+    hysteresis: FiniteFloat = Field(default=0.0, ge=0)
+    delay_s: FiniteFloat = Field(default=0.0, ge=0, le=3600)
 
     @model_validator(mode="after")
     def _limits(self):
@@ -30,7 +30,7 @@ class ThresholdConfig(BaseModel):
 class BoolAlarmConfig(BaseModel):
     active_value: Literal[0, 1] = 1
     description: str | None = Field(default=None, max_length=200)
-    delay_s: float = Field(default=0.0, ge=0, le=3600)
+    delay_s: FiniteFloat = Field(default=0.0, ge=0, le=3600)
 
 
 class BitConfig(BaseModel):
@@ -59,7 +59,25 @@ class AlarmConfig(BaseModel):
         return self
 
 
-class AlarmConfigRead(AlarmConfig):
+# What GET returns. No limits here on purpose: a rule stored before a limit
+# existed must stay readable so that it can be corrected in the panel.
+class ThresholdConfigRead(BaseModel):
+    min: float | None
+    max: float | None
+    hysteresis: float
+    delay_s: float
+
+
+class BitConfigRead(BaseModel):
+    bit_index: int
+    description: str
+
+
+class AlarmConfigRead(BaseModel):
+    kind: AlarmKind
+    threshold: ThresholdConfigRead | None = None
+    bool_alarm: BoolAlarmConfig | None = None
+    bits: list[BitConfigRead] | None = None
     tag_id: int
     # True when nothing is stored and the catalog's implicit AWARIA rule
     # ("alarm when TRUE") applies — see app.domain.alarm_kinds.

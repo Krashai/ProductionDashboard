@@ -1,3 +1,10 @@
+import json
+
+import pytest
+
+from app.db.models import ThresholdRule
+
+
 def _plc(client):
     payload = dict(
         name="Chłodnia 1", area_id="chlodnia-1", ip="10.10.0.10",
@@ -84,3 +91,64 @@ def test_list_and_get_threshold_rules(client):
 
     assert client.get("/api/thresholds").status_code == 200
     assert client.get(f"/api/thresholds/{rule['id']}").json()["tag_id"] == tag["id"]
+
+
+# --- same rules as the alarm editor (PUT /api/tags/{id}/alarm) ---------------
+
+def _rule(client, **limits):
+    tag = _tag(client, _plc(client)["id"])
+    resp = client.post("/api/thresholds", json={"tag_id": tag["id"], **(limits or {"min": 0, "max": 10})})
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+@pytest.mark.parametrize("limits", [
+    {}, {"min": None, "max": None}, {"min": 0, "max": 10, "hysteresis": 6},
+])
+def test_create_rejects_limits_the_alarm_editor_would_reject(client, limits):
+    tag = _tag(client, _plc(client)["id"])
+
+    assert client.post("/api/thresholds", json={"tag_id": tag["id"], **limits}).status_code == 422
+    assert client.get("/api/alarm-configs").json()[0]["kind"] == "none"
+
+
+@pytest.mark.parametrize("change", [
+    {"min": None, "max": None}, {"min": 11}, {"max": -1}, {"hysteresis": 6},
+    {"hysteresis": None}, {"delay_s": None},
+])
+def test_update_rejects_a_change_that_leaves_an_invalid_rule(client, change):
+    rule = _rule(client)
+
+    assert client.put(f"/api/thresholds/{rule['id']}", json=change).status_code == 422
+    assert client.get(f"/api/thresholds/{rule['id']}").json() == rule
+
+
+def test_update_of_one_field_keeps_the_others(client):
+    rule = _rule(client, min=0, max=10, hysteresis=2, delay_s=5)
+
+    resp = client.put(f"/api/thresholds/{rule['id']}", json={"max": 20})
+
+    assert resp.json() == {**rule, "max": 20}
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "1e999"])
+@pytest.mark.parametrize("field", ["min", "max", "hysteresis", "delay_s"])
+def test_non_finite_numbers_are_rejected(client, number, field):
+    tag = _tag(client, _plc(client)["id"])
+    rest = {"max": 1} if field == "min" else {"min": 1}
+    body = json.dumps({"tag_id": tag["id"], **rest})[:-1] + f', "{field}": {number}}}'
+
+    assert client.post("/api/thresholds", content=body, headers={"Content-Type": "application/json"}).status_code == 422
+
+
+def test_invalid_rule_saved_by_an_older_version_stays_readable_and_repairable(client, app):
+    tag = _tag(client, _plc(client)["id"])
+    with app.state.session_local() as db:
+        db.add(ThresholdRule(tag_id=tag["id"], min=10, max=1))
+        db.commit()
+
+    assert client.get("/api/alarm-configs").json()[0]["threshold"]["min"] == 10
+    assert client.get("/api/thresholds").status_code == 200
+    assert client.get("/api/config/export").status_code == 200
+    fixed = client.put(f"/api/tags/{tag['id']}/alarm", json={"kind": "threshold", "threshold": {"min": 1, "max": 10}})
+    assert fixed.status_code == 200
