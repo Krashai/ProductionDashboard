@@ -189,6 +189,9 @@ describe('deriveCoolingOperationalState', () => {
       secondaryUnit: null,
       secondaryDecimals: null,
       offline: false,
+    runningUnknown: false,
+    faultUnknown: false,
+    secondaryUnknown: false,
     };
   }
 

@@ -9,7 +9,7 @@ import { useCarousel } from '@/hooks/useCarousel';
 import { useDisplayMode } from '@/hooks/useDisplayMode';
 import { useNow } from '@/hooks/useNow';
 import { AREAS } from '@/lib/areas';
-import { areaDataState } from '@/lib/staleness';
+import { areaDataState, hasAgingData } from '@/lib/staleness';
 import { AreaView } from '@/components/AreaView';
 import { AlarmBar, collectAlarms } from '@/components/AlarmBar';
 import { ConnectionStatus } from '@/components/ConnectionStatus';
@@ -30,15 +30,15 @@ const FOCUS_RING_CLASSES =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2';
 
 // Kropka alarmu w navbarze — ten sam duet kolor+animacja co
-// `device-fault-dot` w DeviceStatusTile.tsx (rose-500 + animate-alarm-flash),
+// `device-fault-dot` w DeviceStatusTile.tsx (rose-500 + animate-alarm-dot),
 // żeby "coś tu wymaga uwagi" znaczyło to samo wizualnie w całej aplikacji.
 // Rozmiar dobrany per kontekst: w pasku "Pozostałe obszary" tekst ma
 // 10-11 px, więc kropka 6 px nie zdominuje etykiety; w tytule obszaru
 // (3xl/5xl) 6 px zginąłby z dystansu kioskowego, stąd większy wariant.
 const NAV_ALARM_DOT_CLASSES =
-  'shrink-0 w-1.5 h-1.5 rounded-full bg-rose-500 animate-alarm-flash motion-reduce:animate-none';
+  'shrink-0 w-1.5 h-1.5 rounded-full bg-rose-500 animate-alarm-dot motion-reduce:animate-none';
 const TITLE_ALARM_DOT_CLASSES =
-  'shrink-0 w-2.5 h-2.5 2xl:w-3.5 2xl:h-3.5 rounded-full bg-rose-500 animate-alarm-flash motion-reduce:animate-none';
+  'shrink-0 w-2.5 h-2.5 2xl:w-3.5 2xl:h-3.5 rounded-full bg-rose-500 animate-alarm-dot motion-reduce:animate-none';
 
 /**
  * Root kiosku — port nagłówka karuzeli z MainDashboard.tsx, bez linków
@@ -75,9 +75,8 @@ export function Wallboard() {
     [areas, activeAreaId]
   );
 
-  // Zegar tyka tylko wtedy, gdy coś się starzeje (zerwane WS albo offline'owy
-  // obszar) — w stanie "live" kiosk nie renderuje się co sekundę.
-  const isTicking = status !== 'live' || areas.some((area) => !area.isOnline);
+  // Zegar tyka tylko wtedy, gdy coś się starzeje (`hasAgingData`) — w stanie "live" kiosk nie renderuje się co sekundę.
+  const isTicking = hasAgingData(areas, status === 'live');
   const now = useNow(isTicking);
   const activeDataState = activeSnapshot ? areaDataState(activeSnapshot, now) : undefined;
 

@@ -1,9 +1,10 @@
 import type { CSSProperties } from 'react';
-import { clampNonNegative } from '@/lib/utils';
+import { displayValue } from '@/lib/utils';
 
 export interface FitValue {
   value: number;
   decimals: number;
+  unit?: string;
 }
 
 /**
@@ -20,7 +21,7 @@ export interface FitValue {
  */
 export function fitValueChars(values: FitValue[], min = 1): number {
   return values.reduce(
-    (longest, { value, decimals }) => Math.max(longest, clampNonNegative(value).toFixed(decimals).length),
+    (longest, { value, decimals, unit }) => Math.max(longest, displayValue(value, unit).toFixed(decimals).length),
     min
   );
 }

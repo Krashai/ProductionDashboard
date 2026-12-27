@@ -68,6 +68,7 @@ function offlineSnapshots(): AreaSnapshot[] {
       // Jak `zeroedMetric` w mapPayload.ts: nic jeszcze nie widzieliśmy, więc
       // nie wiadomo, czy tag istnieje — zera nie są odczytem.
       hasTag: false,
+      lastFreshAt: null,
     })),
     lastSeenAt: null,
     isOnline: false,

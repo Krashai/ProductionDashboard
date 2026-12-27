@@ -204,7 +204,7 @@ describe('CoolingAreaView', () => {
       const withFault = snapshot({ metrics });
       const { container } = render(<CoolingAreaView area={withFault} definition={definitionWithDevices} />);
       const tile = container.querySelector('[data-testid="device-tile-v101"]')!;
-      expect(tile.querySelector('[data-testid="device-fault-dot"]')?.className).toMatch(/animate-alarm-flash/);
+      expect(tile.querySelector('[data-testid="device-fault-dot"]')?.className).toMatch(/animate-alarm-dot/);
     });
 
     test('Pompa 1 pokazuje wartość Hz, Pompa 2 (bez regulacji) nie', () => {

@@ -1,7 +1,7 @@
 'use client'
 
 import { ArrowDown, ArrowUp, Info, Minus, type LucideIcon } from 'lucide-react';
-import { clampNonNegative, cn } from '@/lib/utils';
+import { cn, displayValue } from '@/lib/utils';
 import { Counter } from '@/components/Counter';
 import { Sparkline } from '@/components/Sparkline';
 import {
@@ -139,7 +139,7 @@ export function MetricCard({
               {offline ? (
                 <span className="text-slate-500">—</span>
               ) : (
-                <Counter value={clampNonNegative(value)} decimals={decimals} />
+                <Counter value={displayValue(value, unit)} decimals={decimals} />
               )}
             </span>
             {unit && (
@@ -210,7 +210,7 @@ export function MetricCard({
             {offline ? (
               <span className="text-slate-500">—</span>
             ) : (
-              <Counter value={clampNonNegative(value)} decimals={decimals} />
+              <Counter value={displayValue(value, unit)} decimals={decimals} />
             )}
           </span>
           {unit && (

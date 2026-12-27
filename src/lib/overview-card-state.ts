@@ -105,8 +105,26 @@ export function overviewAccentGlowShadow(alarm: boolean): string {
  * osobny, stały (bez migania) kolor — emerald. AWARIA zostaje jedynym
  * stanem, który miga (`overviewCardStateClasses`/`animate-alarm-flash`).
  */
-export function deviceRunningDotClasses(running: boolean): string {
-  return cn('rounded-full', running ? 'bg-emerald-500' : 'bg-slate-300');
+export function deviceRunningDotClasses(running: boolean, unknown = false): string {
+  return cn('rounded-full', unknown ? UNKNOWN_DOT_CLASSES : running ? 'bg-emerald-500' : 'bg-slate-300');
+}
+
+/** Stan nieznany (brak danych): pusta obwódka zamiast wypełnionej kropki —
+ * wypełniona szara znaczy "stoi"/"bez awarii", czyli potwierdzony odczyt. */
+const UNKNOWN_DOT_CLASSES = 'border-2 2xl:border-[3px] border-dashed border-slate-400';
+
+/** Kropka AWARIA. Miga samą przezroczystością (`animate-alarm-dot`):
+ * `animate-alarm-flash` animuje tło kafla i nadpisywało czerwień kropki.
+ * Ostatni znany alarm wygrywa z "nieznany" — tak samo jak na kaflach metryk. */
+export function deviceFaultDotClasses(fault: boolean, unknown = false): string {
+  return cn(
+    'rounded-full',
+    fault
+      ? 'bg-rose-500 animate-alarm-dot motion-reduce:animate-none'
+      : unknown
+        ? UNKNOWN_DOT_CLASSES
+        : 'bg-slate-300'
+  );
 }
 
 /**
@@ -124,11 +142,12 @@ export function deviceRunningDotClasses(running: boolean): string {
  * Świadomie osobna funkcja od `overviewAccentBarClasses` (ta zostaje
  * generyczna, tylko alarm/brak, używana przez OverviewMetricTile/
  * OverviewTankTile) — DeviceStatusTile jest jedynym kaflem z trzecim,
- * pozytywnym stanem koloru paska.
+ * pozytywnym stanem koloru paska. `unknown` (brak danych) — pasek przezroczysty,
+ * bo każdy z trzech kolorów oznacza potwierdzony stan.
  */
-export function deviceAccentBarClasses(running: boolean, fault: boolean): string {
+export function deviceAccentBarClasses(running: boolean, fault: boolean, unknown = false): string {
   return cn(
     'absolute left-0 top-0 bottom-0 z-20 w-1.5 xl:w-2 transition-colors duration-500',
-    fault ? 'bg-rose-500' : running ? 'bg-emerald-500' : 'bg-slate-300'
+    fault ? 'bg-rose-500' : unknown ? 'bg-transparent' : running ? 'bg-emerald-500' : 'bg-slate-300'
   );
 }

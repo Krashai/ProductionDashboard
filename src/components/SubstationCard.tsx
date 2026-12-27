@@ -13,6 +13,8 @@ export interface SubstationTile {
   /** Odchyłka fazy od średniej tej samej grupy w jednostkach skali pełnej
    * (−1..+1) albo `null`, gdy grupa nie jest trójfazowa i pasek nie ma sensu. */
   phaseDeviation: number | null;
+  /** Ta jedna metryka nie ma odczytu (np. brak tagu), choć obszar działa. */
+  missing: boolean;
 }
 
 export interface SubstationGroup {
@@ -101,7 +103,7 @@ export function SubstationCard({ id, title, groups, offline = false, className }
               data-testid={`substation-row-${id}-${groupIndex}`}
               className="flex-1 min-h-0 grid grid-cols-3 gap-2 xl:gap-2.5 2xl:gap-4"
             >
-              {group.metrics.map(({ metric, label, phaseDeviation }) => (
+              {group.metrics.map(({ metric, label, phaseDeviation, missing }) => (
                 <OverviewMetricTile
                   key={metric.id}
                   className="min-h-0"
@@ -111,7 +113,7 @@ export function SubstationCard({ id, title, groups, offline = false, className }
                   unit={metric.unit}
                   decimals={metric.decimals}
                   alarm={metric.alarm}
-                  offline={offline}
+                  offline={offline || missing}
                   size="sm"
                 >
                   {/* Offline: paska NIE MA w ogóle. Kafel pokazuje wtedy "—",

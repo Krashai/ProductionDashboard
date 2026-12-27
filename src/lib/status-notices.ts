@@ -102,13 +102,22 @@ function connectionNotice(areas: AreaSnapshot[], now: number): StatusNotice {
   };
 }
 
+/** Obszar nie odpowiada krócej niż `AREA_NOTICE_GRACE_MS` — pasek jeszcze o tym
+ * nie mówi, więc nie wolno mu też chować alarmów tego obszaru: zostałoby
+ * "Wszystko OK" obok czerwonego kafla. */
+export function isWithinNoticeGrace(area: AreaSnapshot, now: number): boolean {
+  return (
+    areaDataState(area, now) === 'held' &&
+    area.lastFreshAt !== null &&
+    staleAgeMs(area.lastFreshAt, now) < AREA_NOTICE_GRACE_MS
+  );
+}
+
 function areaNotice(area: AreaSnapshot, now: number): StatusNotice | null {
   const state = areaDataState(area, now);
   if (state === 'live') return null;
 
-  if (state === 'held' && area.lastFreshAt !== null && staleAgeMs(area.lastFreshAt, now) < AREA_NOTICE_GRACE_MS) {
-    return null;
-  }
+  if (isWithinNoticeGrace(area, now)) return null;
 
   const age = ageLabel(area.lastFreshAt, now);
   if (state === 'held' && age !== null) {

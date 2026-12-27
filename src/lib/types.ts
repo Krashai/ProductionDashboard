@@ -32,6 +32,12 @@ export interface Metric {
    * każde miejsce budujące `Metric`. Czyta je reguła "chłodnia wyłączona"
    * (`isCoolingShutdown`): niepodłączone pompy nie dowodzą, że chłodnia stoi. */
   hasTag: boolean;
+  /** Epoch ms (zegar przeglądarki) ostatniej ramki, w której TA metryka miała
+   * prawdziwą wartość; `null` = nigdy albo nie ma tagu, więc `value` to zero z
+   * mappera, a nie odczyt. Osobne od `AreaSnapshot.lastFreshAt`: jeden tag może
+   * być nieczytelny przy działającym PLC. `undefined` (mock) = decyduje sam
+   * stan obszaru. Czyta je `isReadingMissing` w staleness.ts. */
+  lastFreshAt?: number | null;
 }
 
 /** Alarm tagu spoza katalogu metryk (np. bit słowa awarii) — nie ma karty

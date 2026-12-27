@@ -21,7 +21,8 @@ describe('fitValueChars', () => {
   });
 
   test('liczy długość po obcięciu ujemnego szumu, tak jak kafel ją wyświetla', () => {
-    expect(fitValueChars([{ value: -0.05, decimals: 2 }], 1)).toBe(4); // "0.00"
+    expect(fitValueChars([{ value: -0.05, decimals: 2, unit: 'bar' }], 1)).toBe(4); // "0.00"
+    expect(fitValueChars([{ value: -135.2, decimals: 1, unit: 'kW' }], 1)).toBe(6); // minus też zajmuje miejsce
   });
 
   test('pusty rząd (brak snapshotu) daje minimum', () => {

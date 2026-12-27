@@ -16,7 +16,7 @@ import { AREAS, type AreaDefinition } from '@/lib/areas';
 import { coolingSuppressedAlarmMetricIds } from '@/lib/device-status';
 import { fitValueChars } from '@/lib/overview-fit';
 import { computeTotalActivePowerKw } from '@/lib/overview-power-summary';
-import { areaDataState, isMetricUnavailable } from '@/lib/staleness';
+import { areaDataState, hasAgingData, isMetricUnavailable, isReadingMissing } from '@/lib/staleness';
 import type { AreaSnapshot } from '@/lib/types';
 
 const COOLING_AREAS = AREAS.filter((area) => area.type === 'cooling');
@@ -70,9 +70,8 @@ const NO_METRIC_IDS: ReadonlySet<string> = new Set();
 export function OverviewView() {
   const { areas, status, lastEventAt } = useAreasData();
   const byId = new Map(areas.map((area) => [area.id, area]));
-  // Zegar tyka tylko wtedy, gdy coś się starzeje (zerwane WS albo offline'owy
-  // obszar) — w stanie "live" kiosk nie renderuje się co sekundę.
-  const isTicking = status !== 'live' || areas.some((area) => !area.isOnline);
+  // Zegar tyka tylko wtedy, gdy coś się starzeje (`hasAgingData`) — w stanie "live" kiosk nie renderuje się co sekundę.
+  const isTicking = hasAgingData(areas, status === 'live');
   const now = useNow(isTicking);
 
   return (
@@ -284,10 +283,10 @@ function CoolingRow({
   const levelMetric = metrics.find((m) => m.id === `${definition.id}-level`);
   const fitChars = fitValueChars(
     [
-      ...[tempMetric, pressureMetric].flatMap((m) => (m ? [{ value: m.value, decimals: m.decimals }] : [])),
+      ...[tempMetric, pressureMetric].flatMap((m) => (m ? [{ value: m.value, decimals: m.decimals, unit: m.unit }] : [])),
       // `OverviewTankTile` zaokrągla poziom do pełnych cm niezależnie od
       // `decimals` z rejestru — budżet musi liczyć to, co faktycznie widać.
-      ...(levelMetric ? [{ value: levelMetric.value, decimals: 0 }] : []),
+      ...(levelMetric ? [{ value: levelMetric.value, decimals: 0, unit: 'cm' }] : []),
     ],
     COOLING_FIT_MIN_CHARS
   );
@@ -320,7 +319,7 @@ function CoolingRow({
             unit={tempMetric.unit}
             decimals={tempMetric.decimals}
             alarm={tempMetric.alarm}
-            offline={offline}
+            offline={offline || isReadingMissing(tempMetric, now)}
             inactive={inactiveMetricIds.has(tempMetric.id)}
             fitChars={fitChars}
           />
@@ -333,7 +332,7 @@ function CoolingRow({
             unit={pressureMetric.unit}
             decimals={pressureMetric.decimals}
             alarm={pressureMetric.alarm}
-            offline={offline}
+            offline={offline || isReadingMissing(pressureMetric, now)}
             inactive={inactiveMetricIds.has(pressureMetric.id)}
             fitChars={fitChars}
           />
@@ -344,7 +343,7 @@ function CoolingRow({
             valueCm={levelMetric.value}
             maxCm={definition.maxCm ?? 100}
             alarm={levelMetric.alarm}
-            offline={offline}
+            offline={offline || isReadingMissing(levelMetric, now)}
             fitChars={fitChars}
           />
         )}
@@ -411,7 +410,7 @@ function CompressorSection({ snapshot, now }: { snapshot: AreaSnapshot | undefin
             unit={metric.unit}
             decimals={metric.decimals}
             alarm={metric.alarm}
-            offline={isMetricUnavailable(metric, areaState)}
+            offline={isMetricUnavailable(metric, areaState, now)}
             fitChars={fitChars}
           />
         ))}
@@ -432,13 +431,19 @@ function PowerSection({
   const offline = isAreaUnavailable(snapshot, now);
   const metrics = snapshot?.metrics ?? [];
   const activePowerMetrics = metrics.filter((m) => m.unit === 'kW');
-  const totalKw = computeTotalActivePowerKw(metrics);
+  // Składnik bez odczytu nie wchodzi do sumy (jego wartość to zero z mappera
+  // albo liczba sprzed okna), a etykieta mówi wprost, że suma jest niepełna —
+  // zaniżona liczba bez ostrzeżenia wyglądałaby jak prawdziwe zużycie.
+  const knownPowerMetrics = activePowerMetrics.filter((m) => !isReadingMissing(m, now));
+  const isTotalPartial = knownPowerMetrics.length < activePowerMetrics.length;
+  const isTotalMissing = offline || (isTotalPartial && knownPowerMetrics.length === 0);
+  const totalKw = computeTotalActivePowerKw(knownPowerMetrics);
   // Suma jest wyprowadzona z 3 odczytów — jeśli którykolwiek z nich jest w
   // alarmie, karta sumy też sygnalizuje problem (decyzja #16 rozciągnięta na
   // wartość pochodną, bo inaczej alarm w danych "znikałby" na tym kaflu).
   const anyActivePowerAlarm = activePowerMetrics.some((m) => m.alarm);
   const fitChars = fitValueChars(activePowerMetrics, POWER_FIT_MIN_CHARS);
-  const totalFitChars = fitValueChars([{ value: totalKw, decimals: TOTAL_POWER_DECIMALS }], TOTAL_POWER_FIT_MIN_CHARS);
+  const totalFitChars = fitValueChars([{ value: totalKw, decimals: TOTAL_POWER_DECIMALS, unit: 'kW' }], TOTAL_POWER_FIT_MIN_CHARS);
 
   return (
     // `narrow:row-span-2`: Energia (dwa rzędy kafli) zajmuje wiersze 2–3 prawej
@@ -468,7 +473,7 @@ function PowerSection({
               unit={metric.unit}
               decimals={metric.decimals}
               alarm={metric.alarm}
-              offline={offline}
+              offline={offline || isReadingMissing(metric, now)}
               fitChars={fitChars}
             />
           ))}
@@ -488,12 +493,16 @@ function PowerSection({
         {snapshot && (
           <OverviewMetricTile
             testId="overview-metric-tile-total-active-power"
-            label="Sumaryczne zużycie"
+            label={
+              isTotalPartial && !isTotalMissing
+                ? `Suma niepełna: ${knownPowerMetrics.length} z ${activePowerMetrics.length}`
+                : 'Sumaryczne zużycie'
+            }
             value={totalKw}
             unit="kW"
             decimals={TOTAL_POWER_DECIMALS}
             alarm={anyActivePowerAlarm}
-            offline={offline}
+            offline={isTotalMissing}
             fitChars={totalFitChars}
             className="narrow:flex-1 narrow:min-h-0"
           />

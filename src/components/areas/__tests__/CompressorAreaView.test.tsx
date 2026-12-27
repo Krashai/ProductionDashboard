@@ -157,7 +157,7 @@ describe('CompressorAreaView', () => {
     fault.alarm = true; // backend: domyślna reguła AWARII (alarm przy TRUE)
     const { container } = render(<CompressorAreaView area={snapshot({ metrics })} definition={definition} />);
     const tile = container.querySelector('[data-testid="device-tile-bebny-1"]')!;
-    expect(tile.querySelector('[data-testid="device-fault-dot"]')?.className).toMatch(/animate-alarm-flash/);
+    expect(tile.querySelector('[data-testid="device-fault-dot"]')?.className).toMatch(/animate-alarm-dot/);
   });
 
   test('PLC Magazynu Aluminium offline (metric.online=false) propaguje offline do kafli JEGO urządzeń', () => {

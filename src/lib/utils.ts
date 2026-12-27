@@ -13,6 +13,17 @@ export function clampNonNegative(value: number): number {
   return Math.max(0, value);
 }
 
+// Wielkości z natury nieujemne — dla nich minus to szum czujnika. Moc czynna i
+// bierna (oddawanie do sieci, obciążenie pojemnościowe) oraz temperatura bywają
+// ujemne naprawdę: ich obcięcie pokazywało 0 kW obok sumy, która liczyła −35 kW.
+const NON_NEGATIVE_UNITS: ReadonlySet<string> = new Set(['bar', 'cm', 'V', 'A', 'Hz', '%', 'kVA', 'm³/min']);
+
+/** Wartość do wyświetlenia: szum poniżej zera obcięty tylko tam, gdzie wartość
+ * ujemna jest fizycznie niemożliwa. */
+export function displayValue(value: number, unit: string | undefined): number {
+  return unit !== undefined && NON_NEGATIVE_UNITS.has(unit) ? clampNonNegative(value) : value;
+}
+
 // `metric.label` w rejestrze (`src/lib/areas.ts`) zaczyna się od nazwy sekcji
 // — "Magazyn Bębnów — Ciśnienie kolektor", "Trafostacja 2 — Moc czynna". To
 // celowe i MUSI tak zostać: `AlarmBar` skleja `area.name` z `metric.label`

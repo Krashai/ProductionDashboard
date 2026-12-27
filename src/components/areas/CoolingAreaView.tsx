@@ -1,8 +1,8 @@
 import { DeviceStatusTile } from '@/components/DeviceStatusTile';
 import { OverviewMetricTile } from '@/components/OverviewMetricTile';
 import { OverviewTankTile } from '@/components/OverviewTankTile';
-import { PUMP_GROUP_ID, deriveDeviceGroupStatuses, isCoolingShutdown } from '@/lib/device-status';
-import { areaDataState } from '@/lib/staleness';
+import { PUMP_GROUP_ID, deriveDeviceGroupStatuses, isCoolingShutdown, runningSummary } from '@/lib/device-status';
+import { areaDataState, isReadingMissing } from '@/lib/staleness';
 import { cn } from '@/lib/utils';
 import type { AreaDefinition } from '@/lib/areas';
 import type { AreaSnapshot } from '@/lib/types';
@@ -42,12 +42,14 @@ export function CoolingAreaView({ area, definition, now = Date.now() }: CoolingA
   const pressureMetric = area.metrics.find((m) => m.id === `${definition.id}-pressure`);
   const levelMetric = area.metrics.find((m) => m.id === `${definition.id}-level`);
 
-  const groupStatuses = deriveDeviceGroupStatuses(definition.deviceGroups, area.metrics, offline);
+  const groupStatuses = deriveDeviceGroupStatuses(definition.deviceGroups, area.metrics, offline, now);
   const isShutdown = isCoolingShutdown(definition, area.metrics);
 
   return (
     <div className="flex flex-col h-full gap-3 2xl:gap-6">
-      {isShutdown && (
+      {/* Baner mówi o stanie bieżącym, więc bez danych znika — tak samo jak
+       * etykieta "Chłodnia wyłączona" na ekranie głównym. */}
+      {isShutdown && !offline && (
         <div
           data-testid="cooling-shutdown-banner"
           className="shrink-0 rounded-2xl border border-slate-200 bg-slate-50 py-1.5 2xl:py-3 text-center"
@@ -94,7 +96,7 @@ export function CoolingAreaView({ area, definition, now = Date.now() }: CoolingA
                         : 'border-slate-200 bg-slate-50 text-slate-500'
                     )}
                   >
-                    {group.devices.filter((d) => d.running).length} z {group.devices.length} pracuje
+                    {runningSummary(group.devices)}
                   </span>
                 </div>
                 {group.note && (
@@ -129,6 +131,9 @@ export function CoolingAreaView({ area, definition, now = Date.now() }: CoolingA
                       running={device.running}
                       fault={device.fault}
                       offline={device.offline}
+                      runningUnknown={device.runningUnknown}
+                      faultUnknown={device.faultUnknown}
+                      secondaryUnknown={device.secondaryUnknown}
                       secondaryValue={device.secondaryValue}
                       secondaryUnit={device.secondaryUnit ?? ''}
                       secondaryDecimals={device.secondaryDecimals ?? 1}
@@ -170,7 +175,7 @@ export function CoolingAreaView({ area, definition, now = Date.now() }: CoolingA
               unit={tempMetric.unit}
               decimals={tempMetric.decimals}
               alarm={isShutdown ? false : tempMetric.alarm}
-              offline={offline}
+              offline={offline || isReadingMissing(tempMetric, now)}
               size="lg"
             />
           )}
@@ -183,7 +188,7 @@ export function CoolingAreaView({ area, definition, now = Date.now() }: CoolingA
               unit={pressureMetric.unit}
               decimals={pressureMetric.decimals}
               alarm={isShutdown ? false : pressureMetric.alarm}
-              offline={offline}
+              offline={offline || isReadingMissing(pressureMetric, now)}
               size="lg"
             />
           )}
@@ -197,7 +202,7 @@ export function CoolingAreaView({ area, definition, now = Date.now() }: CoolingA
               valueCm={levelMetric.value}
               maxCm={definition.maxCm ?? 100}
               alarm={levelMetric.alarm}
-              offline={offline}
+              offline={offline || isReadingMissing(levelMetric, now)}
               size="lg"
             />
           )}

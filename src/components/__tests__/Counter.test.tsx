@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { Counter } from '@/components/Counter';
+import { Counter, formatCounter } from '@/components/Counter';
 
 describe('Counter', () => {
   test('renderuje się bez błędu i pokazuje liczbę z zadaną precyzją', () => {
@@ -13,5 +13,13 @@ describe('Counter', () => {
   test('domyślna precyzja to 1 miejsce po przecinku', () => {
     render(<Counter value={3} />);
     expect(screen.getByText(/^\d+\.\d$/)).toBeInTheDocument();
+  });
+});
+
+describe('Counter — zero ujemne', () => {
+  test('wartość zaokrąglona do zera nie dostaje minusa ("-0.0")', () => {
+    expect(formatCounter(-0.04, 1)).toBe('0.0');
+    expect(formatCounter(-0.06, 1)).toBe('-0.1');
+    expect(formatCounter(-35, 1)).toBe('-35.0');
   });
 });

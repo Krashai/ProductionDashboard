@@ -100,6 +100,41 @@ describe('useCarousel', () => {
     expect(result.current.progress).toBe(0);
   });
 
+  test('ręczny wybór tuż przed końcem cyklu daje wybranemu obszarowi pełny czas', () => {
+    const { result } = renderHook(() => useCarousel(5));
+    act(() => {
+      vi.advanceTimersByTime(ROTATION_TIME_MS - 100);
+    });
+    act(() => {
+      result.current.selectIndex(3);
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(ROTATION_TIME_MS - 100);
+    });
+    expect(result.current.currentIndex).toBe(3);
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(result.current.currentIndex).toBe(4);
+  });
+
+  test('ponowny wybór tego samego obszaru też liczy czas od nowa', () => {
+    const { result } = renderHook(() => useCarousel(5));
+    act(() => {
+      vi.advanceTimersByTime(ROTATION_TIME_MS - 100);
+    });
+    act(() => {
+      result.current.selectIndex(0);
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(result.current.currentIndex).toBe(0);
+  });
+
   test('itemCount===0 nie crashuje i nie uruchamia rotacji', () => {
     const { result } = renderHook(() => useCarousel(0));
 
