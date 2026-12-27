@@ -1,4 +1,5 @@
 import { AREAS, type AreaDefinition, type MetricDefinition } from '@/lib/areas';
+import { STALE_HOLD_MS, staleAgeMs } from '@/lib/staleness';
 import type { AreaSnapshot, ExtraAlarm, Metric } from '@/lib/types';
 import {
   isBackendAreaAlarm,
@@ -117,6 +118,7 @@ function zeroedMetric(metricDef: MetricDefinition): Metric {
     // Nigdy nie widzieliśmy tego obszaru — nie wiadomo, czy tag istnieje, więc
     // zera z tego mappera nie mogą uchodzić za odczyt (patrz `Metric.hasTag`).
     hasTag: false,
+    lastFreshAt: null,
   };
 }
 
@@ -135,6 +137,47 @@ function validateMetric(
 
   onInvalidMetric?.({ areaId, metricId, reason: metricDefect(raw) ?? 'nieznany' });
   return undefined;
+}
+
+/** Czas ostatniego prawdziwego odczytu metryki. `null` też po usunięciu tagu w
+ * panelu — wtedy trzymana wartość nie jest już niczyim odczytem. */
+function resolveLastFreshAt(
+  backendMetric: BackendMetric | undefined,
+  previousMetric: Metric | undefined,
+  isUntagged: boolean,
+  receivedAt: number
+): number | null {
+  if (backendMetric !== undefined && backendMetric.value !== null) return receivedAt;
+  return isUntagged ? null : (previousMetric?.lastFreshAt ?? null);
+}
+
+/**
+ * Alarm degraduje się dokładnie tak jak wartość: dopóki na ekranie stoi
+ * ostatnia znana liczba, stoi przy niej jej ostatni alarm. Backend dla
+ * metryki bez wartości przysyła `alarm: false`, co znaczy "nie wiem", a nie
+ * "alarm ustąpił" — przepisane wprost robiło z 14 °C w alarmie zdrowy odczyt.
+ *
+ * - metryka nieobecna/wadliwa → ostatni znany stan,
+ * - brak wartości, PLC działa → ostatni znany stan do następnego odczytu (o
+ *   jednym nieczytelnym tagu nie mówi żaden inny komunikat na ekranie),
+ * - brak wartości, PLC nie odpowiada → tylko przez okno wstrzymania; później
+ *   kafel pokazuje "—", a pasek "brak danych".
+ */
+function resolveAlarm(
+  backendMetric: BackendMetric | undefined,
+  previousMetric: Metric | undefined,
+  isUntagged: boolean,
+  isWithinHold: boolean
+): Pick<Metric, 'alarm' | 'alarmDescription'> {
+  const held = {
+    alarm: previousMetric?.alarm ?? false,
+    alarmDescription: previousMetric?.alarmDescription ?? null,
+  };
+  if (backendMetric === undefined) return held;
+
+  const reported = { alarm: backendMetric.alarm, alarmDescription: backendMetric.alarm_description };
+  if (backendMetric.value !== null || backendMetric.alarm || isUntagged) return reported;
+  return held.alarm && (backendMetric.online || isWithinHold) ? held : reported;
 }
 
 interface MapAreaContext {
@@ -165,15 +208,12 @@ function mapArea(
     // Never let a null backend reading (tag not yet polled, PLC offline,
     // etc.) corrupt the trend history — hold the last known value instead.
     const value = backendMetric?.value ?? previousMetric?.value ?? 0;
-    // `alarm` must degrade exactly like `value` does. Resetting it to false
-    // while the stale reading stays on screen would make an unreadable
-    // metric look like a healthy, alarm-free one — the wallboard would
-    // quietly drop an ACTIVE alarm and assert everything is fine. Holding
-    // both keeps the tile internally consistent: one last known state.
-    const alarm = backendMetric?.alarm ?? previousMetric?.alarm ?? false;
-    // Same hold-last-known rule as `alarm`, so a held alarm keeps its reason.
-    const alarmDescription =
-      backendMetric !== undefined ? backendMetric.alarm_description : previousMetric?.alarmDescription ?? null;
+    // Przy online'owym obszarze (WSZYSTKIE jego PLC odpowiadają) `online: false`
+    // metryki może znaczyć tylko brak tagu — patrz `hasTag` niżej.
+    const isUntagged = backendArea.online && backendMetric?.online === false;
+    const lastFreshAt = resolveLastFreshAt(backendMetric, previousMetric, isUntagged, ctx.receivedAt);
+    const isWithinHold = lastFreshAt !== null && staleAgeMs(lastFreshAt, ctx.receivedAt) < STALE_HOLD_MS;
+    const { alarm, alarmDescription } = resolveAlarm(backendMetric, previousMetric, isUntagged, isWithinHold);
     // Same "hold last known state" degrade as `value`/`alarm` above — a
     // missing/invalid reading must not flip a metric to look online.
     const online = backendMetric?.online ?? previousMetric?.online ?? false;
@@ -183,8 +223,10 @@ function mapArea(
     // tagu (konserwatywnie false). Przy offline'owym obszarze `online` jest
     // false dla KAŻDEJ metryki, więc nic nie mówi o tagu — trzymamy ostatnią
     // znaną wartość, żeby utrata PLC nie zmieniała stanu "chłodnia wyłączona".
+    // Tag nieczytelny dłużej niż okno też niczego już nie dowodzi (pompa mogła
+    // w tym czasie ruszyć).
     const hasTag = backendArea.online
-      ? backendMetric?.online === true
+      ? backendMetric?.online === true && isWithinHold
       : (previousMetric?.hasTag ?? false);
     const history = [...(previousMetric?.history ?? []), value].slice(-ctx.historyLength);
 
@@ -199,6 +241,7 @@ function mapArea(
       alarmDescription,
       online,
       hasTag,
+      lastFreshAt,
     };
   });
 

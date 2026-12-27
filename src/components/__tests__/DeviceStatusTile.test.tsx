@@ -25,10 +25,10 @@ describe('DeviceStatusTile', () => {
     expect(getByTestId('device-running-dot').className).toMatch(/bg-slate-300/);
   });
 
-  test('fault=true: kropka AWARIA jest rose i miga (animate-alarm-flash)', () => {
+  test('fault=true: kropka AWARIA jest rose i miga samą przezroczystością (animate-alarm-dot)', () => {
     const { getByTestId, container } = render(<DeviceStatusTile label="V101" running={false} fault={true} />);
     expect(getByTestId('device-fault-dot').className).toMatch(/bg-rose-500/);
-    expect(getByTestId('device-fault-dot').className).toMatch(/animate-alarm-flash/);
+    expect(getByTestId('device-fault-dot').className).toMatch(/animate-alarm-dot/);
     // Cały kafel dostaje akcent/poświatę rose, tak jak MetricCard w alarmie.
     expect(container.firstChild).toHaveClass('shadow-[2px_0_20px_rgba(225,29,72,0.3)]');
   });
@@ -36,7 +36,7 @@ describe('DeviceStatusTile', () => {
   test('fault=false: kropka AWARIA jest szara i nie miga', () => {
     const { getByTestId } = render(<DeviceStatusTile label="V101" running={true} fault={false} />);
     expect(getByTestId('device-fault-dot').className).toMatch(/bg-slate-300/);
-    expect(getByTestId('device-fault-dot').className).not.toMatch(/animate-alarm-flash/);
+    expect(getByTestId('device-fault-dot').className).not.toMatch(/animate-alarm-dot/);
   });
 
   // WCAG 1.4.1 (audyt review, sierpień 2026): stan PRACA/AWARIA nie może być
@@ -65,6 +65,14 @@ describe('DeviceStatusTile', () => {
     const { container } = render(<DeviceStatusTile label="V101" running={true} fault={false} offline />);
     expect(container.firstChild).toHaveClass('grayscale-[0.5]');
     expect(container.firstChild).toHaveClass('opacity-75');
+  });
+
+  test('offline=true: praca i awaria to stan nieznany, nie ostatnia znana zieleń', () => {
+    const { getByTestId } = render(<DeviceStatusTile label="V101" running={true} fault={false} offline />);
+    expect(getByTestId('device-running-dot').className).not.toMatch(/bg-emerald|bg-slate-300/);
+    expect(getByTestId('device-accent-bar').className).toMatch(/bg-transparent/);
+    expect(getByTestId('device-running-status')).toHaveTextContent('Praca: brak danych');
+    expect(getByTestId('device-fault-status')).toHaveTextContent('Awaria: brak danych');
   });
 
   test('secondaryValue=null, reserveSecondaryRow=false (domyślnie): nie renderuje wiersza wcale', () => {
@@ -198,7 +206,7 @@ describe('DeviceStatusTile', () => {
         <DeviceStatusTile label="V101" running={false} fault={true} size="lg" />
       );
       expect(getByTestId('device-fault-dot').className).toMatch(/bg-rose-500/);
-      expect(getByTestId('device-fault-dot').className).toMatch(/animate-alarm-flash/);
+      expect(getByTestId('device-fault-dot').className).toMatch(/animate-alarm-dot/);
       expect(getByTestId('device-accent-bar').className).toMatch(/bg-rose-500/);
       expect(getByTestId('device-fault-status')).toHaveTextContent('Awaria: tak');
     });

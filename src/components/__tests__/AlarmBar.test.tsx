@@ -586,13 +586,63 @@ describe('AlarmBar — obszar z dwoma PLC, jeden offline (Sprężarkownia)', () 
         metric({ id: 'live-m', label: 'Magazyn bębnów', alarm: true, online: true }),
         metric({ id: 'dead-m', label: 'Magazyn aluminium', alarm: true, online: false }),
       ],
-      extraAlarms: [{ metricId: 'fault', label: 'Awaria', description: null }],
     });
 
     render(<AlarmBar areas={[compressor]} status="live" now={NOW} />);
 
     expect(screen.getByTestId('alarm-chip-sprezarkownia-live-m')).toBeInTheDocument();
     expect(screen.queryByTestId('alarm-chip-sprezarkownia-dead-m')).not.toBeInTheDocument();
+  });
+
+  // Lista słów awarii pochodzi z bieżącej ramki backendu, więc przy żywym
+  // połączeniu i choć jednym działającym PLC jest prawdziwa.
+  test('słowo awarii zostaje, gdy działa choć jeden PLC obszaru; znika, gdy nie działa żaden', () => {
+    const compressor = (secondPlcOnline: boolean) =>
+      area({
+        id: 'sprezarkownia',
+        name: 'Sprężarkownia',
+        isOnline: false,
+        lastFreshAt: NOW - 20_000,
+        metrics: [metric({ id: 'a', online: false }), metric({ id: 'b', online: secondPlcOnline })],
+        extraAlarms: [{ metricId: 'fault', label: 'Awaria', description: null }],
+      });
+
+    const { rerender } = render(<AlarmBar areas={[compressor(true)]} status="live" now={NOW} />);
+    expect(screen.getByTestId('alarm-chip-sprezarkownia-fault')).toBeInTheDocument();
+
+    rerender(<AlarmBar areas={[compressor(false)]} status="live" now={NOW} />);
     expect(screen.queryByTestId('alarm-chip-sprezarkownia-fault')).not.toBeInTheDocument();
+  });
+});
+
+describe('AlarmBar — chwilowa przerwa krótsza niż tolerancja chipa obszaru', () => {
+  test('trwający alarm zostaje na pasku; "Wszystko OK" nie pojawia się obok czerwonego kafla', () => {
+    const blip = area({
+      isOnline: false,
+      lastFreshAt: NOW - 1_000,
+      metrics: [metric({ id: 'p', alarm: true, online: false })],
+    });
+
+    render(<AlarmBar areas={[blip]} status="live" now={NOW} />);
+
+    expect(screen.getByTestId('alarm-chip-chlodnia-2-p')).toBeInTheDocument();
+    expect(screen.queryByText('Wszystko OK')).not.toBeInTheDocument();
+  });
+});
+
+describe('AlarmBar — wydłużony opis alarmu', () => {
+  test('zmiana samego opisu uruchamia ponowny pomiar i przewijanie', async () => {
+    mockPrefersReducedMotion(false);
+    const withDescription = (alarmDescription: string) => [
+      area({ metrics: [metric({ id: 'p', alarm: true, alarmDescription })] }),
+    ];
+    mockLayout({ trackWidth: 200, viewportWidth: 1000 });
+    const { rerender } = render(<AlarmBar areas={withDescription('A')} status="live" now={NOW} />);
+    expect(screen.getByTestId('alarm-marquee-track')).not.toHaveClass('animate-alarm-marquee');
+
+    mockLayout({ trackWidth: 5000, viewportWidth: 1000 });
+    rerender(<AlarmBar areas={withDescription('A; B; C; D')} status="live" now={NOW} />);
+
+    await waitFor(() => expect(screen.getByTestId('alarm-marquee-track')).toHaveClass('animate-alarm-marquee'));
   });
 });

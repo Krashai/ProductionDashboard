@@ -9,7 +9,7 @@ import {
   VOLTAGE_DEVIATION_FULL_SCALE,
   computePhaseDeviations,
 } from '@/lib/phase-balance';
-import { areaDataState } from '@/lib/staleness';
+import { areaDataState, isReadingMissing } from '@/lib/staleness';
 import type { AreaDefinition } from '@/lib/areas';
 import type { AreaSnapshot, Metric } from '@/lib/types';
 
@@ -95,12 +95,12 @@ const GROUPS: {
   },
 ];
 
-function buildGroupsForSubstation(n: number, metricsById: Map<string, Metric>): SubstationGroup[] {
+function buildGroupsForSubstation(n: number, metricsById: Map<string, Metric>, now: number): SubstationGroup[] {
   return GROUPS.map((group) => {
     const present = group.rows
       .map((row) => {
         const metric = metricsById.get(`trafostacja-${n}-${row.suffix}`);
-        return metric ? { metric, label: row.short } : undefined;
+        return metric ? { metric, label: row.short, missing: isReadingMissing(metric, now) } : undefined;
       })
       .filter((tile): tile is Omit<SubstationTile, 'phaseDeviation'> => tile !== undefined);
 
@@ -110,7 +110,10 @@ function buildGroupsForSubstation(n: number, metricsById: Map<string, Metric>): 
     // wolty z amperami. Sama SKALA (ile toru dostaje procent odchyłki) jest za
     // to wspólna i stała — dzięki temu ten sam rozjazd wygląda tak samo na
     // każdej z trzech kolumn.
-    const deviations = group.deviationFullScale
+    //
+    // Faza bez odczytu gasi paski całej grupy: jej zero zaniżyłoby średnią i
+    // pokazało zdrowe fazy jako rozjechane.
+    const deviations = group.deviationFullScale && !present.some((tile) => tile.missing)
       ? computePhaseDeviations(
           present.map((tile) => tile.metric.value),
           group.deviationFullScale
@@ -157,7 +160,7 @@ export function PowerAreaView({ area, now = Date.now() }: PowerAreaViewProps) {
           key={n}
           id={`trafostacja-${n}`}
           title={`Trafostacja ${n}`}
-          groups={buildGroupsForSubstation(n, metricsById)}
+          groups={buildGroupsForSubstation(n, metricsById, now)}
           offline={offline}
           className="min-h-0"
         />

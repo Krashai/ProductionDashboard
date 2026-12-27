@@ -47,14 +47,46 @@ export function areaDataState(
 }
 
 /**
+ * Czy metryka sama z siebie nie ma czego pokazać, niezależnie od stanu
+ * obszaru: nie ma tagu albo nie dała się odczytać od `STALE_HOLD_MS`. Zero
+ * z mappera ani wartość sprzed godziny nie mogą wyglądać jak odczyt.
+ */
+export function isReadingMissing(metric: Pick<Metric, 'lastFreshAt'>, now: number): boolean {
+  if (metric.lastFreshAt === undefined) return false;
+  if (metric.lastFreshAt === null) return true;
+  return staleAgeMs(metric.lastFreshAt, now) >= STALE_HOLD_MS;
+}
+
+/** Czy na ekranie jest coś, co się starzeje i wymaga tykającego zegara
+ * (`useNow`): zerwane WS, obszar offline albo pojedyncza metryka, która nie
+ * odświeżyła się razem ze swoim obszarem. */
+export function hasAgingData(areas: AreaSnapshot[], isConnected: boolean): boolean {
+  if (!isConnected) return true;
+  return areas.some(
+    ({ isOnline, lastFreshAt, metrics }) =>
+      !isOnline ||
+      (lastFreshAt !== null && metrics.some((m) => typeof m.lastFreshAt === 'number' && m.lastFreshAt < lastFreshAt))
+  );
+}
+
+/**
  * Szarość kafla metryki, której PLC jest osobnym źródłem (Sprężarkownia: dwa
  * sterowniki w jednym obszarze). Okno wstrzymania obowiązuje i tu — w `held`
  * kafel pokazuje ostatnią wartość mimo `online: false`. Poza oknem decyduje
  * flaga samej metryki, więc żywy PLC nie gaśnie razem z martwym. Obszar `live`
  * z metryką `online: false` (tag bez danych) szarzeje jak dotąd — "—" jest tu
  * uczciwsze niż zero.
+ *
+ * Gdy metryka niesie własny czas odczytu, decyduje tylko on: `lastFreshAt`
+ * obszaru stoi w miejscu od awarii PIERWSZEGO z dwóch PLC, więc drugi, utracony
+ * przed sekundą, nie dostałby swojego okna.
  */
-export function isMetricUnavailable(metric: Pick<Metric, 'online'>, areaState: AreaDataState): boolean {
+export function isMetricUnavailable(
+  metric: Pick<Metric, 'online' | 'lastFreshAt'>,
+  areaState: AreaDataState,
+  now: number
+): boolean {
+  if (metric.lastFreshAt !== undefined) return isReadingMissing(metric, now);
   return metric.online === false && areaState !== 'held';
 }
 

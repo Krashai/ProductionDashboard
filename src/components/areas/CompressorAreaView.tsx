@@ -1,9 +1,9 @@
 import { DeviceStatusTile } from '@/components/DeviceStatusTile';
 import { OverviewMetricTile } from '@/components/OverviewMetricTile';
-import { deriveDeviceGroupStatuses } from '@/lib/device-status';
-import { areaDataState, isMetricUnavailable, type AreaDataState } from '@/lib/staleness';
+import { deriveDeviceGroupStatuses, runningSummary } from '@/lib/device-status';
+import { areaDataState, isMetricUnavailable, isReadingMissing, type AreaDataState } from '@/lib/staleness';
 import { cn, stripSectionPrefix } from '@/lib/utils';
-import type { AreaDefinition } from '@/lib/areas';
+import type { AreaDefinition, DeviceGroupDefinition } from '@/lib/areas';
 import type { AreaSnapshot, Metric } from '@/lib/types';
 
 interface CompressorAreaViewProps {
@@ -79,11 +79,27 @@ const SECTION_GRID_CLASSES: Record<number, string> = {
  * Okno wstrzymania (`areaState === 'held'`) ma pierwszeństwo: po utracie
  * danych sekcja trzyma ostatnie wartości, a szarzeje dopiero po oknie —
  * patrz `isMetricUnavailable`.
+ *
+ * Świeży odczyt któregokolwiek urządzenia sekcji dowodzi, że jej PLC działa:
+ * Magazyn Aluminium ma tylko jeden odczyt analogowy, więc sam brak tagu
+ * ciśnienia gasiłby tam obie działające sprężarki.
  */
-function isSectionOffline(metricIds: string[], metrics: Metric[], areaState: AreaDataState): boolean {
+function isSectionOffline(
+  metricIds: string[],
+  group: DeviceGroupDefinition | undefined,
+  metrics: Metric[],
+  areaState: AreaDataState,
+  now: number
+): boolean {
+  const hasFreshDevice = group?.devices.some(({ metricIds: { praca } }) => {
+    const metric = metrics.find((m) => m.id === praca);
+    return typeof metric?.lastFreshAt === 'number' && !isReadingMissing(metric, now);
+  });
+  if (hasFreshDevice) return false;
+
   return metricIds.every((id) => {
     const metric = metrics.find((m) => m.id === id);
-    return metric !== undefined && isMetricUnavailable(metric, areaState);
+    return metric !== undefined && isMetricUnavailable(metric, areaState, now);
   });
 }
 
@@ -96,24 +112,26 @@ export function CompressorAreaView({ area, definition, now = Date.now() }: Compr
   ];
 
   const areaState = areaDataState(area, now);
-  const aluminiumOffline = isSectionOffline(aluminiumMetricIds, area.metrics, areaState);
-  const bebnyOffline = isSectionOffline(bebnyMetricIds, area.metrics, areaState);
+  const aluminiumGroupDef = definition.deviceGroups?.find((g) => g.id === ALUMINIUM_GROUP_ID);
+  const bebnyGroupDef = definition.deviceGroups?.find((g) => g.id === BEBNY_GROUP_ID);
+  const aluminiumOffline = isSectionOffline(aluminiumMetricIds, aluminiumGroupDef, area.metrics, areaState, now);
+  const bebnyOffline = isSectionOffline(bebnyMetricIds, bebnyGroupDef, area.metrics, areaState, now);
 
   // Grupy urządzeń liczone OSOBNO na sekcję (nie jednym wspólnym wywołaniem
   // dla `definition.deviceGroups` w całości) — inaczej obie sekcje znów
   // dostałyby tę samą flagę `offline`, tym razem przekazaną do
   // `deriveDeviceGroupStatuses` zamiast do samego JSX.
-  const aluminiumGroupDef = definition.deviceGroups?.find((g) => g.id === ALUMINIUM_GROUP_ID);
-  const bebnyGroupDef = definition.deviceGroups?.find((g) => g.id === BEBNY_GROUP_ID);
   const aluminiumGroup = deriveDeviceGroupStatuses(
     aluminiumGroupDef ? [aluminiumGroupDef] : undefined,
     area.metrics,
-    aluminiumOffline
+    aluminiumOffline,
+    now
   )[0];
   const bebnyGroup = deriveDeviceGroupStatuses(
     bebnyGroupDef ? [bebnyGroupDef] : undefined,
     area.metrics,
-    bebnyOffline
+    bebnyOffline,
+    now
   )[0];
 
   return (
@@ -126,6 +144,7 @@ export function CompressorAreaView({ area, definition, now = Date.now() }: Compr
         metricIds={aluminiumMetricIds}
         columns={ALUMINIUM_WEIGHT}
         area={area}
+        now={now}
         offline={aluminiumOffline}
       />
       <CompressorSection
@@ -135,6 +154,7 @@ export function CompressorAreaView({ area, definition, now = Date.now() }: Compr
         metricIds={bebnyMetricIds}
         columns={BEBNY_WEIGHT}
         area={area}
+        now={now}
         offline={bebnyOffline}
       />
     </div>
@@ -150,6 +170,7 @@ interface CompressorSectionProps {
    * siatce ekranu — patrz `ALUMINIUM_WEIGHT`. */
   columns: number;
   area: AreaSnapshot;
+  now: number;
   offline: boolean;
 }
 
@@ -160,6 +181,7 @@ function CompressorSection({
   metricIds,
   columns,
   area,
+  now,
   offline,
 }: CompressorSectionProps) {
   const metrics = metricIds
@@ -182,7 +204,7 @@ function CompressorSection({
                 : 'border-slate-200 bg-slate-50 text-slate-500'
             )}
           >
-            {devices.filter((d) => d.running).length} z {devices.length} pracuje
+            {runningSummary(devices)}
           </span>
         )}
       </div>
@@ -219,6 +241,8 @@ function CompressorSection({
             running={device.running}
             fault={device.fault}
             offline={device.offline}
+            runningUnknown={device.runningUnknown}
+            faultUnknown={device.faultUnknown}
           />
         ))}
       </div>
@@ -232,7 +256,7 @@ function CompressorSection({
             unit={metric.unit}
             decimals={metric.decimals}
             alarm={metric.alarm}
-            offline={offline}
+            offline={offline || isReadingMissing(metric, now)}
             // `lg` jak na Chłodni — kafel dostaje tu ~40% wysokości ekranu,
             // więc odzyskaną przestrzeń wydajemy na czytelność liczby z
             // dystansu kioskowego, nie na puste pole.

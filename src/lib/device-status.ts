@@ -1,3 +1,4 @@
+import { isReadingMissing } from '@/lib/staleness';
 import type { AreaDefinition, DeviceDefinition, DeviceGroupDefinition } from '@/lib/areas';
 import type { Metric } from '@/lib/types';
 
@@ -28,6 +29,12 @@ export interface DeviceStatus {
    * dyskretny poziom pracy). `null` gdy `secondaryValue` też `null`. */
   secondaryDecimals: number | null;
   offline: boolean;
+  /** Dany bit/wartość ma metrykę, ale bez odczytu (brak tagu albo tag
+   * nieczytelny dłużej niż okno wstrzymania) — `running: false` znaczy wtedy
+   * "nie wiadomo", nie "stoi". Przy `offline` nieznane jest wszystko. */
+  runningUnknown: boolean;
+  faultUnknown: boolean;
+  secondaryUnknown: boolean;
 }
 
 export interface DeviceGroupStatus {
@@ -75,10 +82,14 @@ function resolveFault(metrics: Metric[], awaria: string | string[] | undefined):
 export function deriveDeviceStatus(
   device: DeviceDefinition,
   metrics: Metric[],
-  areaOffline: boolean
+  areaOffline: boolean,
+  now: number = Date.now()
 ): DeviceStatus {
+  const isUnknown = (metric: Metric | undefined) => metric !== undefined && isReadingMissing(metric, now);
   const pracaMetric = findMetric(metrics, device.metricIds.praca);
   const secondaryMetric = findMetric(metrics, device.metricIds.secondary);
+
+  const awariaIds = [device.metricIds.awaria ?? []].flat();
 
   return {
     id: device.id,
@@ -89,21 +100,36 @@ export function deriveDeviceStatus(
     secondaryUnit: secondaryMetric ? secondaryMetric.unit : null,
     secondaryDecimals: secondaryMetric ? secondaryMetric.decimals : null,
     offline: areaOffline,
+    runningUnknown: isUnknown(pracaMetric),
+    faultUnknown: awariaIds.some((id) => isUnknown(findMetric(metrics, id))),
+    secondaryUnknown: isUnknown(secondaryMetric),
   };
 }
 
 export function deriveDeviceGroupStatuses(
   groups: DeviceGroupDefinition[] | undefined,
   metrics: Metric[],
-  areaOffline: boolean
+  areaOffline: boolean,
+  now: number = Date.now()
 ): DeviceGroupStatus[] {
   if (!groups) return [];
   return groups.map((group) => ({
     id: group.id,
     label: group.label,
-    devices: group.devices.map((device) => deriveDeviceStatus(device, metrics, areaOffline)),
+    devices: group.devices.map((device) => deriveDeviceStatus(device, metrics, areaOffline, now)),
     note: group.note,
   }));
+}
+
+/** Podsumowanie grupy ("3 z 5 pracuje"). Liczy tylko urządzenia o znanym
+ * stanie: bez danych nie wolno podać ani "5 z 5", ani "0 z 5". */
+export function runningSummary(devices: DeviceStatus[]): string {
+  const known = devices.filter((device) => !device.offline && !device.runningUnknown);
+  if (known.length === 0) return `— z ${devices.length} pracuje`;
+
+  const summary = `${known.filter((device) => device.running).length} z ${devices.length} pracuje`;
+  const unknownCount = devices.length - known.length;
+  return unknownCount === 0 ? summary : `${summary}, ${unknownCount} bez danych`;
 }
 
 export type CoolingOperationalState = 'running' | 'shutdown';

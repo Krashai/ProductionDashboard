@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ConnectionStatus } from '@/hooks/useAreasData';
 import { AREAS } from '@/lib/areas';
 import { coolingSuppressedAlarmMetricIds } from '@/lib/device-status';
-import { collectStatusNotices, type StatusNotice } from '@/lib/status-notices';
+import { collectStatusNotices, isWithinNoticeGrace, type StatusNotice } from '@/lib/status-notices';
 import { cn } from '@/lib/utils';
 import type { AlarmState, AreaSnapshot } from '@/lib/types';
 
@@ -115,15 +115,18 @@ function AlarmChip({ alarm }: { alarm: AlarmState }) {
  * Obszar offline: zostają tylko alarmy metryk, których WŁASNY PLC jest online.
  * Sprężarkownia ma dwa sterowniki, a `isOnline` obszaru to AND obu — gdy
  * padnie jeden, alarm z drugiego jest prawdziwy i nie wolno go schować.
- * Słowa awarii (`extraAlarms`) nie mają flagi per metryka, więc znikają razem
- * z obszarem.
+ * Słowa awarii (`extraAlarms`) nie mają flagi per metryka, ale ich lista
+ * pochodzi z bieżącej ramki backendu — zostają, dopóki odpowiada choć jeden PLC
+ * obszaru, a znikają, gdy nie odpowiada żaden.
+ * Przerwa krótsza niż tolerancja chipa obszaru niczego jeszcze nie chowa.
  */
-function withoutStaleAlarms(area: AreaSnapshot): AreaSnapshot {
-  if (area.isOnline) return area;
+function withoutStaleAlarms(area: AreaSnapshot, now: number): AreaSnapshot {
+  if (area.isOnline || isWithinNoticeGrace(area, now)) return area;
+  const liveMetrics = area.metrics.filter((metric) => metric.online === true);
   return {
     ...area,
-    metrics: area.metrics.filter((metric) => metric.online === true),
-    extraAlarms: [],
+    metrics: liveMetrics,
+    extraAlarms: liveMetrics.length > 0 ? area.extraAlarms : [],
   };
 }
 
@@ -149,7 +152,7 @@ export function AlarmBar({ areas, status, now, className }: AlarmBarProps) {
   // obszarze chowamy tylko alarmy tego obszaru: alarmy żywych obszarów są
   // prawdziwe i ukrycie ich byłoby ukryciem realnej awarii.
   const hasConnectionNotice = notices.some((notice) => notice.scope === 'connection');
-  const alarms = hasConnectionNotice ? [] : collectAlarms(areas.map(withoutStaleAlarms));
+  const alarms = hasConnectionNotice ? [] : collectAlarms(areas.map((area) => withoutStaleAlarms(area, now)));
   const hasItems = notices.length > 0 || alarms.length > 0;
 
   // Klucz tożsamości zestawu chipów (nie wartości metryk, nie tykający wiek) —
@@ -157,10 +160,11 @@ export function AlarmBar({ areas, status, now, className }: AlarmBarProps) {
   // pojawił/zniknął albo zmienił fazę (`notice.key` zawiera fazę, ale nie
   // sekundy), a nie przy każdym ticku WS zmieniającym samą wartość metryki.
   // Bez tego przeliczalibyśmy scrollWidth na każdą klatkę danych z PLC, a
-  // z wiekiem — co sekundę.
+  // z wiekiem — co sekundę. Opis alarmu wchodzi do klucza, bo jest częścią
+  // szerokości chipa: dopisany kolejny bit awarii potrafi go wydłużyć poza pasek.
   const alarmsKey = [
     ...notices.map((notice) => notice.key),
-    ...alarms.map((alarm) => `${alarm.areaId}-${alarm.metricId}`),
+    ...alarms.map((alarm) => `${alarm.areaId}-${alarm.metricId}-${alarm.description ?? ''}`),
   ].join('|');
 
   const containerRef = useRef<HTMLDivElement>(null);

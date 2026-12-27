@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react';
-import { clampNonNegative, cn } from '@/lib/utils';
+import { cn, displayValue } from '@/lib/utils';
 import { Counter } from '@/components/Counter';
 import { FIT_CLASSES, fitTileStyle } from '@/lib/overview-fit';
 import {
@@ -200,7 +200,7 @@ export function OverviewMetricTile({
             {offline ? (
               <span className="text-slate-400">—</span>
             ) : (
-              <Counter value={clampNonNegative(value)} decimals={decimals} />
+              <Counter value={displayValue(value, unit)} decimals={decimals} />
             )}
           </span>
           {unit && (

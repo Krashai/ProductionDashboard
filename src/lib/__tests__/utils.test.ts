@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { clampNonNegative, cn, stripSectionPrefix } from '@/lib/utils';
+import { clampNonNegative, cn, displayValue, stripSectionPrefix } from '@/lib/utils';
 
 describe('cn', () => {
   test('łączy proste klasy stringowe', () => {
@@ -34,6 +34,20 @@ describe('clampNonNegative', () => {
 
   test('0 pozostaje 0', () => {
     expect(clampNonNegative(0)).toBe(0);
+  });
+});
+
+describe('displayValue', () => {
+  test.each(['bar', 'cm', 'V', 'A', 'Hz', '%', 'kVA', 'm³/min'])('%s: ujemny szum czujnika to 0', (unit) => {
+    expect(displayValue(-0.05, unit)).toBe(0);
+  });
+
+  test.each(['°C', 'kW', 'kVAr', 'nieznana', undefined])('%s: wartość ujemna jest prawdziwa i zostaje', (unit) => {
+    expect(displayValue(-35, unit)).toBe(-35);
+  });
+
+  test('wartość dodatnia przechodzi bez zmian', () => {
+    expect(displayValue(7.3, 'bar')).toBe(7.3);
   });
 });
 

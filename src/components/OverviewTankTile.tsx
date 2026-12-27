@@ -77,7 +77,9 @@ export function OverviewTankTile({
   fitChars,
 }: OverviewTankTileProps) {
   const fit = fitChars !== undefined;
-  const ratio = maxCm > 0 ? clamp(valueCm / maxCm, 0, 1) : 0;
+  // Bez danych zbiornik jest pusty: wypełnienie obok "—" pokazywałoby poziom,
+  // którego nikt nie zmierzył.
+  const ratio = maxCm > 0 && !offline ? clamp(valueCm / maxCm, 0, 1) : 0;
   const percent = Math.round(ratio * 100);
 
   return (

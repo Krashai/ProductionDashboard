@@ -4,6 +4,7 @@ import { clampNonNegative, cn } from '@/lib/utils';
 import { Counter } from '@/components/Counter';
 import {
   deviceAccentBarClasses,
+  deviceFaultDotClasses,
   deviceRunningDotClasses,
   overviewAccentGlowShadow,
   overviewCardStateClasses,
@@ -14,6 +15,11 @@ interface DeviceStatusTileProps {
   running: boolean;
   fault: boolean;
   offline?: boolean;
+  /** Pojedynczy sygnał bez odczytu przy działającym PLC (np. brak tagu) —
+   * patrz `DeviceStatus.runningUnknown`. `offline` implikuje wszystkie trzy. */
+  runningUnknown?: boolean;
+  faultUnknown?: boolean;
+  secondaryUnknown?: boolean;
   /** `null` gdy urządzenie nie ma dodatkowej wartości liczbowej (np. Hz VFD
    * pompy, "poziom pracy" sprężarki Darpin). Zgeneralizowane z dawnego
    * `frequencyHz` — ten wiersz nie jest już specyficzny dla Hz/VFD, patrz
@@ -141,6 +147,9 @@ export function DeviceStatusTile({
   running,
   fault,
   offline = false,
+  runningUnknown = false,
+  faultUnknown = false,
+  secondaryUnknown = false,
   secondaryValue = null,
   secondaryUnit = '',
   secondaryDecimals = 1,
@@ -150,6 +159,10 @@ export function DeviceStatusTile({
   testId,
   className,
 }: DeviceStatusTileProps) {
+  const isRunningUnknown = offline || runningUnknown;
+  const isFaultUnknown = offline || faultUnknown;
+  const runningText = isRunningUnknown ? ': brak danych' : running ? ': tak' : ': nie';
+  const faultText = fault ? ': tak' : isFaultUnknown ? ': brak danych' : ': nie';
   const showSecondaryRow = secondaryValue !== null || reserveSecondaryRow;
 
   return (
@@ -169,7 +182,7 @@ export function DeviceStatusTile({
         className
       )}
     >
-      <span aria-hidden="true" data-testid="device-accent-bar" className={deviceAccentBarClasses(running, fault)} />
+      <span aria-hidden="true" data-testid="device-accent-bar" className={deviceAccentBarClasses(running, fault, isRunningUnknown)} />
 
       <p
         className={cn(
@@ -191,32 +204,28 @@ export function DeviceStatusTile({
             <span
               aria-hidden="true"
               data-testid="device-running-dot"
-              className={cn(SIZE_DOT_CLASSES[size], deviceRunningDotClasses(running))}
+              className={cn(SIZE_DOT_CLASSES[size], deviceRunningDotClasses(running, isRunningUnknown))}
             />
             <span
               data-testid="device-running-status"
               className={cn('font-bold text-slate-500 uppercase tracking-wider', SIZE_STATE_TEXT_CLASSES[size])}
             >
               Praca
-              <span className="sr-only">{running ? ': tak' : ': nie'}</span>
+              <span className="sr-only">{runningText}</span>
             </span>
           </div>
           <div className="flex items-center gap-1.5 2xl:gap-2.5">
             <span
               aria-hidden="true"
               data-testid="device-fault-dot"
-              className={cn(
-                'rounded-full',
-                SIZE_DOT_CLASSES[size],
-                fault ? 'bg-rose-500 animate-alarm-flash motion-reduce:animate-none' : 'bg-slate-300'
-              )}
+              className={cn(SIZE_DOT_CLASSES[size], deviceFaultDotClasses(fault, isFaultUnknown))}
             />
             <span
               data-testid="device-fault-status"
               className={cn('font-bold text-slate-500 uppercase tracking-wider', SIZE_STATE_TEXT_CLASSES[size])}
             >
               Awaria
-              <span className="sr-only">{fault ? ': tak' : ': nie'}</span>
+              <span className="sr-only">{faultText}</span>
             </span>
           </div>
         </div>
@@ -230,7 +239,7 @@ export function DeviceStatusTile({
             <span
               aria-hidden="true"
               data-testid="device-running-dot"
-              className={cn(SIZE_DOT_CLASSES[size], deviceRunningDotClasses(running))}
+              className={cn(SIZE_DOT_CLASSES[size], deviceRunningDotClasses(running, isRunningUnknown))}
             />
             <span
               data-testid="device-running-status"
@@ -240,7 +249,7 @@ export function DeviceStatusTile({
               {/* Kropka koloruje stan wyłącznie kolorem (WCAG 1.4.1) — bez
                * tekstu dla czytnika ekranu "Praca"/"Awaria" byłyby bez
                * znaczenia niezależnie od stanu urządzenia. */}
-              <span className="sr-only">{running ? ': tak' : ': nie'}</span>
+              <span className="sr-only">{runningText}</span>
             </span>
           </div>
           <span aria-hidden="true" className="self-stretch w-px bg-slate-100" />
@@ -248,18 +257,14 @@ export function DeviceStatusTile({
             <span
               aria-hidden="true"
               data-testid="device-fault-dot"
-              className={cn(
-                'rounded-full',
-                SIZE_DOT_CLASSES[size],
-                fault ? 'bg-rose-500 animate-alarm-flash motion-reduce:animate-none' : 'bg-slate-300'
-              )}
+              className={cn(SIZE_DOT_CLASSES[size], deviceFaultDotClasses(fault, isFaultUnknown))}
             />
             <span
               data-testid="device-fault-status"
               className={cn('font-bold text-slate-500 uppercase tracking-wider', SIZE_STATE_TEXT_CLASSES[size])}
             >
               Awaria
-              <span className="sr-only">{fault ? ': tak' : ': nie'}</span>
+              <span className="sr-only">{faultText}</span>
             </span>
           </div>
         </div>
@@ -280,7 +285,7 @@ export function DeviceStatusTile({
               fillRow ? 'text-sm 2xl:text-xl' : 'text-sm 2xl:text-4xl'
             )}
           >
-            {offline ? (
+            {offline || secondaryUnknown ? (
               <span className="text-slate-500">—</span>
             ) : (
               <Counter value={clampNonNegative(secondaryValue ?? 0)} decimals={secondaryDecimals} />

@@ -32,6 +32,12 @@ export function useCarousel(
   const [isPlaying, setIsPlaying] = useState(true);
   const [progress, setProgress] = useState(0);
 
+  // Zmienia się przy każdym ręcznym wyborze i restartuje oba interwały: bez tego
+  // wybrany obszar dostawał tylko resztę cyklu poprzedniego (nawet ułamek
+  // sekundy). Licznik, a nie `currentIndex`, bo ponowny wybór tego samego
+  // obszaru też ma liczyć czas od nowa.
+  const [selectionCount, setSelectionCount] = useState(0);
+
   const nextSlide = useCallback(() => {
     setCurrentIndex((prev) => (itemCount > 0 ? (prev + 1) % itemCount : 0));
     setProgress(0);
@@ -56,11 +62,12 @@ export function useCarousel(
       clearInterval(interval);
       clearInterval(progressInterval);
     };
-  }, [enabled, isPlaying, nextSlide, itemCount, rotationTimeMs]);
+  }, [enabled, isPlaying, nextSlide, itemCount, rotationTimeMs, selectionCount]);
 
   const selectIndex = useCallback((index: number) => {
     setCurrentIndex(index);
     setProgress(0);
+    setSelectionCount((prev) => prev + 1);
   }, []);
 
   const togglePlay = useCallback(() => {
